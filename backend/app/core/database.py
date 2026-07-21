@@ -1,8 +1,11 @@
+from typing import Iterator
+
+from fastapi import Depends
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import ArgumentError
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.constants import REQUIRED_DATABASE_NAME
@@ -88,3 +91,23 @@ def get_engine(settings: Settings | None = None) -> Engine:
 def get_session_factory(settings: Settings | None = None) -> sessionmaker:
     engine = get_engine(settings)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+def get_db(settings: Settings = Depends(get_settings)) -> Iterator[Session]:
+    """FastAPI dependency yielding one request-scoped Session, closed
+    after the request completes regardless of outcome (success, a raised
+    HTTPException, or an unhandled error).
+
+    settings defaults to Depends(get_settings) rather than a plain
+    `None` default -- FastAPI inspects a dependency callable's own
+    parameters when resolving Depends(get_db); a bare `Settings | None
+    = None` default (fine for direct, non-FastAPI calls) is otherwise
+    misread as a request body/query field of whatever endpoint uses
+    this dependency instead of as a nested sub-dependency.
+    """
+    session_factory = get_session_factory(settings)
+    db = session_factory()
+    try:
+        yield db
+    finally:
+        db.close()

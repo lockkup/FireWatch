@@ -28,24 +28,25 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_two_migration_files_exist():
+def test_exactly_three_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
         "0002_hotspot_foundation.py",
+        "0003_auth_foundation.py",
     ]
 
 
-def test_chain_has_exactly_two_revisions():
+def test_chain_has_exactly_three_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 2
+    assert len(revisions) == 3
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0002_hotspot_foundation"]
+    assert heads == ["0003_auth_foundation"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -66,28 +67,55 @@ def test_revision_0002_points_to_revision_0001():
     assert revision.down_revision == "0001_phase1_foundation"
 
 
+def test_revision_0003_points_to_revision_0002():
+    script = _script_directory()
+    revision = script.get_revision("0003_auth_foundation")
+    assert revision.down_revision == "0002_hotspot_foundation"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach both revisions in order.
+    # Walking from the head must reach all three revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
-    assert ordered == ["0002_hotspot_foundation", "0001_phase1_foundation"]
+    assert ordered == [
+        "0003_auth_foundation",
+        "0002_hotspot_foundation",
+        "0001_phase1_foundation",
+    ]
 
 
 def test_no_table_is_created_twice_across_the_chain():
     phase1_source = _read("0001_phase1_foundation.py")
     phase2_source = _read("0002_hotspot_foundation.py")
+    phase3_source = _read("0003_auth_foundation.py")
 
     for table_name in ("area_type", "monitoring_area"):
         create_call = f'op.create_table(\n        "{table_name}"'
         assert phase1_source.count(create_call) == 1
         assert create_call not in phase2_source
+        assert create_call not in phase3_source
 
     for table_name in ("hotspot_ingestion_run", "provider_sync_status", "satellite_hotspot"):
         create_call = f'op.create_table(\n        "{table_name}"'
         assert create_call not in phase1_source
         assert phase2_source.count(create_call) == 1
+        assert create_call not in phase3_source
+
+    for table_name in ("app_user", "user_session"):
+        create_call = f'op.create_table(\n        "{table_name}"'
+        assert create_call not in phase1_source
+        assert create_call not in phase2_source
+        assert phase3_source.count(create_call) == 1
+
+
+def test_phase3_migration_does_not_create_audit_log():
+    phase3_source = _read("0003_auth_foundation.py")
+    upgrade_start = phase3_source.index("def upgrade() -> None:")
+    downgrade_start = phase3_source.index("def downgrade() -> None:")
+    upgrade_body = phase3_source[upgrade_start:downgrade_start]
+    assert "audit_log" not in upgrade_body
 
 
 def test_phase1_migration_creates_only_area_type_and_monitoring_area():

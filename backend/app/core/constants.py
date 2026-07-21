@@ -48,3 +48,25 @@ PROVIDER_SYNC_STATUSES: tuple[str, ...] = ("never_run", "success", "partial_fail
 # Allowed day/night indicator values for satellite_hotspot, shared by the
 # CHECK constraint and the Pydantic response schema (Phase 2.1 correction).
 SATELLITE_HOTSPOT_DAY_NIGHT_VALUES: tuple[str, ...] = ("D", "N")
+
+# Column length limits for app_user (Phase 2.4a — Authentication Foundation).
+APP_USER_USERNAME_MAX_LENGTH = 50
+APP_USER_EMAIL_MAX_LENGTH = 255
+# Argon2id hash strings (as produced by pwdlib's PasswordHash.recommended())
+# are well under 255 characters; this leaves headroom for any modern PHC
+# string format without being unbounded.
+APP_USER_PASSWORD_HASH_MAX_LENGTH = 255
+APP_USER_ROLE_MAX_LENGTH = 20
+# Stored and validated here only -- general role-based endpoint
+# authorization is Phase 2.4b's responsibility, not this phase's.
+APP_USER_ROLES: tuple[str, ...] = ("admin", "operator", "field_officer", "viewer")
+
+# Password policy (Phase 2.4a). Length-based only -- no mandatory
+# composition rules, matching current best-practice guidance.
+APP_USER_PASSWORD_MIN_LENGTH = 12
+APP_USER_PASSWORD_MAX_LENGTH = 128
+
+# Column length limits for user_session (Phase 2.4a).
+SESSION_TOKEN_HASH_LENGTH = 64  # SHA-256 hex digest length
+USER_SESSION_USER_AGENT_MAX_LENGTH = 255
+USER_SESSION_IP_ADDRESS_MAX_LENGTH = 45  # IPv6-safe (e.g. fully expanded form)
