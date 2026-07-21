@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
+from app.api.deps import generic_auth_error, get_current_user, persistence_error
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import (
-    GENERIC_AUTH_FAILURE_MESSAGE,
     GENERIC_CSRF_FAILURE_MESSAGE,
     AuthenticationError,
     AuthPersistenceError,
@@ -14,6 +14,7 @@ from app.core.security import (
     session_cookie_delete_kwargs,
     session_cookie_kwargs,
 )
+from app.models.user import AppUser
 from app.schemas.auth import CurrentUserResponse, LoginRequest, LoginResponse
 from app.services.auth_service import AuthService
 
@@ -22,21 +23,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _CSRF_HEADER_NAME = "x-csrf-token"
 
 
-def _generic_auth_error() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED, detail=GENERIC_AUTH_FAILURE_MESSAGE
-    )
-
-
 def _csrf_error() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=GENERIC_CSRF_FAILURE_MESSAGE)
-
-
-def _persistence_error() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Authentication service is temporarily unavailable.",
-    )
 
 
 def _validate_login_origin(request: Request, settings: Settings) -> None:
@@ -51,7 +39,7 @@ def _validate_login_origin(request: Request, settings: Settings) -> None:
     if origin is None:
         return
     if origin != settings.FRONTEND_ORIGIN:
-        raise _generic_auth_error()
+        raise generic_auth_error()
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -73,9 +61,9 @@ def login(
             ip_address=request.client.host if request.client else None,
         )
     except AuthenticationError as exc:
-        raise _generic_auth_error() from exc
+        raise generic_auth_error() from exc
     except AuthPersistenceError as exc:
-        raise _persistence_error() from exc
+        raise persistence_error() from exc
 
     max_age_seconds = settings.AUTH_SESSION_HOURS * 3600
     response.set_cookie(
@@ -109,11 +97,11 @@ def logout(
             csrf_header=csrf_header,
         )
     except AuthenticationError as exc:
-        raise _generic_auth_error() from exc
+        raise generic_auth_error() from exc
     except CsrfValidationError as exc:
         raise _csrf_error() from exc
     except AuthPersistenceError as exc:
-        raise _persistence_error() from exc
+        raise persistence_error() from exc
 
     response.delete_cookie(**session_cookie_delete_kwargs(settings))
     response.delete_cookie(**csrf_cookie_delete_kwargs(settings))
@@ -121,19 +109,5 @@ def logout(
 
 
 @router.get("/me", response_model=CurrentUserResponse)
-def read_current_user(
-    request: Request,
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> CurrentUserResponse:
-    service = AuthService(db, settings=settings)
-    raw_session_token = request.cookies.get(settings.AUTH_SESSION_COOKIE_NAME)
-
-    try:
-        user = service.get_current_user(raw_session_token=raw_session_token)
-    except AuthenticationError as exc:
-        raise _generic_auth_error() from exc
-    except AuthPersistenceError as exc:
-        raise _persistence_error() from exc
-
+def read_current_user(user: AppUser = Depends(get_current_user)) -> CurrentUserResponse:
     return CurrentUserResponse.model_validate(user)

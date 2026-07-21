@@ -37,6 +37,7 @@ class AuthPersistenceError(Exception):
 
 GENERIC_AUTH_FAILURE_MESSAGE = "Invalid username or password."
 GENERIC_CSRF_FAILURE_MESSAGE = "CSRF validation failed."
+GENERIC_ROLE_FAILURE_MESSAGE = "You do not have permission to perform this action."
 
 # ---- password hashing ---------------------------------------------------
 
