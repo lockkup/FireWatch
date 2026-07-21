@@ -1,0 +1,159 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 22, 17, 0.55);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  z-index: 3000;
+  padding: 18px;
+}
+
+.modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow: auto;
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.25);
+}
+
+.header {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.headerTitle {
+  margin: 0;
+  font-size: 18px;
+}
+
+.closeButton {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.closeButton:hover {
+  background: var(--surface-2);
+}
+
+.closeIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.body {
+  padding: 20px;
+}
+
+.drawOptions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.drawOption {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 13px;
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.drawOption:hover,
+.drawOptionActive {
+  border-color: #74aa96;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.formGrid {
+  display: grid;
+  gap: 14px;
+}
+
+.formField {
+  display: grid;
+  gap: 6px;
+}
+
+.formField label {
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.formField input,
+.formField textarea,
+.formField select {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 11px 12px;
+  outline: none;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.formField input:focus,
+.formField textarea:focus,
+.formField select:focus {
+  border-color: #73a995;
+  box-shadow: 0 0 0 3px rgba(23, 107, 77, 0.1);
+}
+
+.formField textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+
+.actions {
+  padding: 16px 20px 20px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.primaryButton,
+.secondaryButton {
+  border-radius: 11px;
+  border: 1px solid transparent;
+  font-weight: 800;
+  padding: 10px 14px;
+}
+
+.primaryButton {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.primaryButton:hover {
+  background: var(--primary-dark);
+}
+
+.secondaryButton {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.secondaryButton:hover {
+  background: var(--surface-2);
+}
+
+@media (max-width: 680px) {
+  .drawOptions {
+    grid-template-columns: 1fr;
+  }
+}

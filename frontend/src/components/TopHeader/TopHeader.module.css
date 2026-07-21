@@ -1,0 +1,124 @@
+.topbar {
+  height: 74px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  position: sticky;
+  top: 0;
+  z-index: 1100;
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mobileMenu {
+  display: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  place-items: center;
+  flex: 0 0 auto;
+}
+
+.mobileMenuIcon {
+  width: 20px;
+  height: 20px;
+}
+
+.titleGroup {
+  min-width: 0;
+}
+
+.pageTitle {
+  font-size: 20px;
+  font-weight: 900;
+  margin: 0;
+}
+
+.pageSubtitle {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.pageSubtitleEn {
+  color: #9db3ac;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.primaryButton,
+.secondaryButton {
+  border-radius: 11px;
+  border: 1px solid transparent;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 10px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: 0.2s ease;
+}
+
+.primaryButton {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.primaryButton:hover {
+  background: var(--primary-dark);
+}
+
+.secondaryButton {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.secondaryButton:hover {
+  background: var(--surface-2);
+}
+
+.buttonIcon {
+  width: 17px;
+  height: 17px;
+}
+
+@media (max-width: 980px) {
+  .mobileMenu {
+    display: grid;
+  }
+}
+
+@media (max-width: 680px) {
+  .topbar {
+    padding: 0 14px;
+  }
+
+  .pageSubtitle,
+  .pageSubtitleEn {
+    display: none;
+  }
+
+  .actions .secondaryButton {
+    display: none;
+  }
+}

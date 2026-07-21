@@ -1,0 +1,193 @@
+.mapCard {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.toolbar {
+  padding: 14px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--surface);
+}
+
+.filterGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.filterGroup label {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.filterGroup select {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 10px;
+  background: #ffffff;
+  color: var(--text);
+  outline: none;
+}
+
+.filterGroup select:focus {
+  border-color: #73a995;
+  box-shadow: 0 0 0 3px rgba(23, 107, 77, 0.1);
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.zoneToggle {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 10px;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.zoneToggleActive {
+  border-color: #8bb9a8;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.zoneDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+/* Explicit height on both the wrapper and the Leaflet container itself —
+   the map must not depend on parent auto-height, and must render at a
+   usable size on desktop, tablet, and mobile. */
+.mapWrapper {
+  position: relative;
+  height: 580px;
+  width: 100%;
+}
+
+.mapContainer {
+  height: 100%;
+  width: 100%;
+  background: #dce8e2;
+}
+
+.popupTitle {
+  font-weight: 900;
+  margin-bottom: 6px;
+}
+
+.popupLine {
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+.popupDisclaimer {
+  font-size: 11px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* Leaflet renders popups outside our component's DOM subtree via its own
+   panes, so these Leaflet-owned class names must be styled globally —
+   CSS Modules can't scope-match classes Leaflet itself creates. */
+:global(.leaflet-popup-content-wrapper) {
+  border-radius: 14px;
+  box-shadow: 0 15px 38px rgba(12, 44, 33, 0.18);
+}
+
+:global(.leaflet-popup-content) {
+  margin: 14px;
+  font-family: inherit;
+}
+
+.geoDisclaimer {
+  margin: 0;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+.geoDisclaimerIcon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.legend {
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.legendItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.legendSwatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 900px) {
+  .mapWrapper {
+    height: 480px;
+  }
+}
+
+@media (max-width: 680px) {
+  .toolbar {
+    align-items: stretch;
+  }
+
+  .filterGroup {
+    width: 100%;
+  }
+
+  .filterGroup select {
+    flex: 1;
+  }
+
+  .spacer {
+    display: none;
+  }
+
+  .mapWrapper {
+    height: 380px;
+  }
+}

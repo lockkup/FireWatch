@@ -1,0 +1,1792 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="ระบบเฝ้าระวังและวิเคราะห์ความเสี่ยงไฟป่าจากข้อมูลดาวเทียม" />
+  <title>ForestWatch AI - อำเภอเฉลิมพระเกียรติ จังหวัดน่าน</title>
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+
+  <style>
+    :root {
+      --bg: #f3f6f5;
+      --surface: #ffffff;
+      --surface-2: #f8faf9;
+      --text: #173129;
+      --muted: #6e817a;
+      --line: #dfe7e3;
+      --primary: #176b4d;
+      --primary-dark: #0f513a;
+      --primary-soft: #e8f4ef;
+      --danger: #d83a3a;
+      --danger-soft: #fff0f0;
+      --warning: #e59a18;
+      --warning-soft: #fff7e7;
+      --info: #2474d8;
+      --info-soft: #edf5ff;
+      --success: #2c9a62;
+      --shadow: 0 12px 28px rgba(26, 55, 45, 0.08);
+      --radius-xl: 20px;
+      --radius-lg: 15px;
+      --radius-md: 12px;
+      --sidebar-width: 250px;
+      --detail-width: 360px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      font-family: "Noto Sans Thai", "Segoe UI", Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    .app {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      background: linear-gradient(180deg, #0f513a 0%, #123f31 100%);
+      color: #fff;
+      padding: 22px 16px;
+      display: flex;
+      flex-direction: column;
+      z-index: 1200;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 2px 8px 24px;
+    }
+
+    .brand-mark {
+      width: 45px;
+      height: 45px;
+      display: grid;
+      place-items: center;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .brand-mark svg {
+      width: 27px;
+      height: 27px;
+    }
+
+    .brand-title {
+      font-size: 19px;
+      line-height: 1.1;
+      font-weight: 900;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-subtitle {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.68);
+      margin-top: 4px;
+    }
+
+    .nav-label {
+      padding: 0 10px;
+      margin: 8px 0 8px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.5);
+    }
+
+    .nav {
+      display: grid;
+      gap: 7px;
+    }
+
+    .nav-item {
+      width: 100%;
+      border: 0;
+      color: rgba(255, 255, 255, 0.8);
+      background: transparent;
+      border-radius: 12px;
+      padding: 12px 13px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      font-weight: 700;
+      transition: 0.2s ease;
+    }
+
+    .nav-item:hover,
+    .nav-item.active {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.13);
+    }
+
+    .nav-item svg {
+      width: 20px;
+      height: 20px;
+      flex: 0 0 auto;
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .system-state {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .state-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #4ee19c;
+      box-shadow: 0 0 0 5px rgba(78, 225, 156, 0.14);
+    }
+
+    .system-note {
+      margin-top: 8px;
+      font-size: 11px;
+      line-height: 1.5;
+      color: rgba(255, 255, 255, 0.62);
+    }
+
+    .main {
+      min-width: 0;
+    }
+
+    .topbar {
+      height: 74px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      position: sticky;
+      top: 0;
+      z-index: 1100;
+    }
+
+    .topbar-left {
+      min-width: 0;
+    }
+
+    .page-title {
+      font-size: 20px;
+      font-weight: 900;
+      margin: 0;
+    }
+
+    .page-subtitle {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 3px;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .icon-button,
+    .primary-button,
+    .secondary-button,
+    .danger-button {
+      border-radius: 11px;
+      border: 1px solid transparent;
+      font-weight: 800;
+      transition: 0.2s ease;
+    }
+
+    .icon-button {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      background: var(--surface);
+      border-color: var(--line);
+      color: var(--text);
+    }
+
+    .icon-button:hover {
+      background: var(--surface-2);
+    }
+
+    .icon-button svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    .primary-button,
+    .secondary-button,
+    .danger-button {
+      padding: 10px 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .primary-button {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .primary-button:hover {
+      background: var(--primary-dark);
+    }
+
+    .secondary-button {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--line);
+    }
+
+    .secondary-button:hover {
+      background: var(--surface-2);
+    }
+
+    .danger-button {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .danger-button:hover {
+      filter: brightness(0.92);
+    }
+
+    .content {
+      padding: 22px;
+    }
+
+    .demo-banner {
+      margin-bottom: 16px;
+      background: var(--warning-soft);
+      border: 1px solid #f3d79b;
+      color: #865c0e;
+      border-radius: 13px;
+      padding: 11px 14px;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .demo-banner svg {
+      width: 19px;
+      height: 19px;
+      flex: 0 0 auto;
+      margin-top: 1px;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      box-shadow: var(--shadow);
+      min-width: 0;
+    }
+
+    .stat-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-start;
+    }
+
+    .stat-label {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .stat-value {
+      font-size: 29px;
+      font-weight: 900;
+      line-height: 1;
+      margin-top: 11px;
+    }
+
+    .stat-meta {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+
+    .stat-icon {
+      width: 39px;
+      height: 39px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+    }
+
+    .stat-icon svg {
+      width: 21px;
+      height: 21px;
+    }
+
+    .stat-icon.red {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .stat-icon.orange {
+      background: var(--warning-soft);
+      color: var(--warning);
+    }
+
+    .stat-icon.blue {
+      background: var(--info-soft);
+      color: var(--info);
+    }
+
+    .stat-icon.green {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) var(--detail-width);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .map-card,
+    .detail-panel,
+    .events-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .map-toolbar {
+      padding: 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: var(--surface);
+    }
+
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .filter-group label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    select {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 34px 9px 11px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+
+    select:focus,
+    input:focus,
+    textarea:focus {
+      border-color: #73a995;
+      box-shadow: 0 0 0 3px rgba(23, 107, 77, 0.1);
+    }
+
+    .toolbar-spacer {
+      flex: 1 1 auto;
+    }
+
+    .zone-toggle {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: 10px;
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .zone-toggle.active {
+      border-color: #8bb9a8;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+    }
+
+    .zone-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+    }
+
+    #map {
+      height: 580px;
+      width: 100%;
+      background: #dce8e2;
+    }
+
+    .map-legend {
+      padding: 11px 14px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 18px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--surface);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .legend-swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 4px;
+    }
+
+    .detail-panel {
+      position: sticky;
+      top: 96px;
+    }
+
+    .panel-empty {
+      padding: 48px 24px;
+      text-align: center;
+    }
+
+    .panel-empty svg {
+      width: 58px;
+      height: 58px;
+      color: #aabbb5;
+    }
+
+    .panel-empty h3 {
+      margin: 16px 0 8px;
+      font-size: 17px;
+    }
+
+    .panel-empty p {
+      margin: 0;
+      color: var(--muted);
+      line-height: 1.55;
+      font-size: 13px;
+    }
+
+    .detail-content {
+      display: none;
+    }
+
+    .detail-content.show {
+      display: block;
+    }
+
+    .detail-header {
+      padding: 17px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      gap: 12px;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
+
+    .detail-title {
+      font-size: 17px;
+      font-weight: 900;
+      margin: 0;
+    }
+
+    .detail-id {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 5px;
+    }
+
+    .risk-pill {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      padding: 7px 10px;
+      font-size: 11px;
+      font-weight: 900;
+    }
+
+    .risk-pill.critical {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .risk-pill.high {
+      background: var(--warning-soft);
+      color: #a86400;
+    }
+
+    .risk-pill.medium {
+      background: var(--info-soft);
+      color: var(--info);
+    }
+
+    .detail-section {
+      padding: 16px 17px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .section-title {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 900;
+      margin-bottom: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 11px 14px;
+    }
+
+    .info-label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .info-value {
+      margin-top: 3px;
+      font-size: 13px;
+      font-weight: 800;
+      line-height: 1.4;
+    }
+
+    .score-box {
+      border-radius: 14px;
+      background: var(--danger-soft);
+      border: 1px solid #f5cccc;
+      padding: 14px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+    }
+
+    .score-number {
+      min-width: 58px;
+      font-size: 30px;
+      font-weight: 900;
+      color: var(--danger);
+    }
+
+    .score-copy strong {
+      display: block;
+      font-size: 13px;
+    }
+
+    .score-copy span {
+      display: block;
+      margin-top: 4px;
+      font-size: 11px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    .reason-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 9px;
+    }
+
+    .reason-list li {
+      display: flex;
+      gap: 8px;
+      align-items: flex-start;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .reason-list svg {
+      width: 16px;
+      height: 16px;
+      flex: 0 0 auto;
+      color: var(--primary);
+      margin-top: 1px;
+    }
+
+    .detail-actions {
+      padding: 15px 17px 17px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+    }
+
+    .detail-actions .primary-button {
+      grid-column: 1 / -1;
+    }
+
+    .events-card {
+      margin-top: 16px;
+    }
+
+    .events-head {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .events-head h2 {
+      font-size: 16px;
+      margin: 0;
+    }
+
+    .events-head span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      min-width: 900px;
+      border-collapse: collapse;
+    }
+
+    th,
+    td {
+      text-align: left;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      vertical-align: middle;
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 900;
+      background: var(--surface-2);
+    }
+
+    tbody tr {
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    tbody tr:hover {
+      background: #f7fbf9;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .event-name {
+      font-weight: 900;
+    }
+
+    .subtext {
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 3px;
+    }
+
+    .status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border-radius: 999px;
+      padding: 6px 9px;
+      font-size: 11px;
+      font-weight: 900;
+    }
+
+    .status-tag::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .status-tag.analyzing {
+      background: var(--info-soft);
+      color: var(--info);
+    }
+
+    .status-tag.urgent {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .status-tag.watch {
+      background: var(--warning-soft);
+      color: #a86400;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 22, 17, 0.55);
+      backdrop-filter: blur(4px);
+      display: none;
+      place-items: center;
+      z-index: 3000;
+      padding: 18px;
+    }
+
+    .modal-backdrop.show {
+      display: grid;
+    }
+
+    .modal {
+      width: min(560px, 100%);
+      max-height: calc(100vh - 36px);
+      overflow: auto;
+      background: var(--surface);
+      border-radius: 20px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.25);
+    }
+
+    .modal-header {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-header h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+
+    .modal-body {
+      padding: 20px;
+    }
+
+    .draw-options {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .draw-option {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 13px;
+      padding: 14px 8px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 900;
+    }
+
+    .draw-option:hover,
+    .draw-option.active {
+      border-color: #74aa96;
+      background: var(--primary-soft);
+      color: var(--primary-dark);
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .form-field {
+      display: grid;
+      gap: 6px;
+    }
+
+    .form-field label {
+      font-size: 12px;
+      font-weight: 900;
+    }
+
+    .form-field input,
+    .form-field textarea,
+    .form-field select {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 11px 12px;
+      outline: none;
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    .form-field textarea {
+      min-height: 86px;
+      resize: vertical;
+    }
+
+    .modal-actions {
+      padding: 16px 20px 20px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 9px;
+    }
+
+    .mobile-menu {
+      display: none;
+    }
+
+    .leaflet-popup-content-wrapper {
+      border-radius: 14px;
+      box-shadow: 0 15px 38px rgba(12, 44, 33, 0.18);
+    }
+
+    .leaflet-popup-content {
+      margin: 14px;
+      font-family: inherit;
+    }
+
+    .popup-title {
+      font-weight: 900;
+      margin-bottom: 6px;
+    }
+
+    .popup-line {
+      font-size: 12px;
+      margin-top: 4px;
+      color: var(--muted);
+    }
+
+    .fire-marker {
+      width: 26px;
+      height: 26px;
+      border-radius: 50% 50% 50% 8px;
+      transform: rotate(-45deg);
+      display: grid;
+      place-items: center;
+      border: 3px solid #fff;
+      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.28);
+    }
+
+    .fire-marker > span {
+      transform: rotate(45deg);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 900;
+    }
+
+    .fire-marker.critical {
+      background: #d83a3a;
+      animation: pulse 1.8s infinite;
+    }
+
+    .fire-marker.high {
+      background: #e59a18;
+    }
+
+    .fire-marker.medium {
+      background: #2474d8;
+    }
+
+    @keyframes pulse {
+      0% {
+        box-shadow: 0 0 0 0 rgba(216, 58, 58, 0.4), 0 5px 15px rgba(0, 0, 0, 0.28);
+      }
+      70% {
+        box-shadow: 0 0 0 12px rgba(216, 58, 58, 0), 0 5px 15px rgba(0, 0, 0, 0.28);
+      }
+      100% {
+        box-shadow: 0 0 0 0 rgba(216, 58, 58, 0), 0 5px 15px rgba(0, 0, 0, 0.28);
+      }
+    }
+
+    @media (max-width: 1220px) {
+      :root {
+        --detail-width: 320px;
+      }
+
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 980px) {
+      .app {
+        grid-template-columns: 1fr;
+      }
+
+      .sidebar {
+        position: fixed;
+        left: 0;
+        transform: translateX(-105%);
+        transition: transform 0.25s ease;
+        width: 270px;
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+      }
+
+      .mobile-menu {
+        display: grid;
+      }
+
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+
+      .detail-panel {
+        position: static;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .content {
+        padding: 14px;
+      }
+
+      .topbar {
+        padding: 0 14px;
+      }
+
+      .page-subtitle {
+        display: none;
+      }
+
+      .topbar-actions .secondary-button {
+        display: none;
+      }
+
+      .stats-grid {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .stat-card {
+        padding: 13px;
+      }
+
+      .stat-value {
+        font-size: 24px;
+      }
+
+      .map-toolbar {
+        align-items: stretch;
+      }
+
+      .filter-group {
+        width: 100%;
+      }
+
+      .filter-group select {
+        flex: 1;
+      }
+
+      .toolbar-spacer {
+        display: none;
+      }
+
+      #map {
+        height: 520px;
+      }
+
+      .draw-options {
+        grid-template-columns: 1fr;
+      }
+
+      .detail-actions {
+        grid-template-columns: 1fr;
+      }
+
+      .detail-actions .primary-button {
+        grid-column: auto;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 3C8.5 7 7 9.2 7 12.2A5 5 0 0 0 17 12c0-2.3-1.2-4.2-3.2-6.6.1 2.2-.6 3.6-1.7 4.9.1-2.6-.2-4.8-.1-7.3Z" fill="currentColor"/>
+            <path d="M6 19c3.5-1.2 8.5-1.2 12 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">ForestWatch AI</div>
+          <div class="brand-subtitle">Satellite Early Warning</div>
+        </div>
+      </div>
+
+      <div class="nav-label">เมนูหลัก</div>
+      <nav class="nav">
+        <button class="nav-item active">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z" stroke="currentColor" stroke-width="1.8"/></svg>
+          ภาพรวม
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none"><path d="m4 7 5-3 6 3 5-3v13l-5 3-6-3-5 3V7Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 4v13m6-10v13" stroke="currentColor" stroke-width="1.8"/></svg>
+          แผนที่เฝ้าระวัง
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M6 3h12v18H6V3Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 8h6M9 12h6m-6 4h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          เหตุการณ์ไฟ
+        </button>
+        <button class="nav-item" id="openZoneFromMenu">
+          <svg viewBox="0 0 24 24" fill="none"><path d="m3 12 4-7 7-2 7 5-2 9-8 4-8-4v-5Z" stroke="currentColor" stroke-width="1.8"/><path d="m7 5 4 6 3-8m-3 8 8 6M3 12l8-1" stroke="currentColor" stroke-width="1.8"/></svg>
+          จัดการเขตพื้นที่
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v4l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg>
+          ประวัติจุดความร้อน
+        </button>
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z" stroke="currentColor" stroke-width="1.8"/><path d="M10 21h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          การแจ้งเตือน
+        </button>
+      </nav>
+
+      <div class="nav-label" style="margin-top:18px;">ตั้งค่า</div>
+      <nav class="nav">
+        <button class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.8 1.8 0 0 0 .4 2l.1.1-2.8 2.8-.1-.1a1.8 1.8 0 0 0-2-.4 1.8 1.8 0 0 0-1.1 1.6v.2H10V21a1.8 1.8 0 0 0-1.1-1.6 1.8 1.8 0 0 0-2 .4l-.1.1L4 17.1l.1-.1a1.8 1.8 0 0 0 .4-2A1.8 1.8 0 0 0 3 13.9h-.2V10H3a1.8 1.8 0 0 0 1.6-1.1 1.8 1.8 0 0 0-.4-2L4 6.8 6.8 4l.1.1a1.8 1.8 0 0 0 2 .4A1.8 1.8 0 0 0 10 3V2.8h4V3a1.8 1.8 0 0 0 1.1 1.6 1.8 1.8 0 0 0 2-.4l.1-.1L20 6.8l-.1.1a1.8 1.8 0 0 0-.4 2 1.8 1.8 0 0 0 1.6 1.1h.2v4h-.2a1.8 1.8 0 0 0-1.7 1Z" stroke="currentColor" stroke-width="1.4"/></svg>
+          ตั้งค่าระบบ
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="system-state">
+          <span class="state-dot"></span>
+          ระบบกำลังทำงาน
+        </div>
+        <div class="system-note">
+          พื้นที่นำร่อง<br />
+          อำเภอเฉลิมพระเกียรติ จังหวัดน่าน
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div style="display:flex; align-items:center; gap:12px; min-width:0;">
+          <button class="icon-button mobile-menu" id="mobileMenu" aria-label="เปิดเมนู">
+            <svg viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <div class="topbar-left">
+            <h1 class="page-title">ศูนย์เฝ้าระวังไฟป่า</h1>
+            <div class="page-subtitle">อำเภอเฉลิมพระเกียรติ จังหวัดน่าน · วิเคราะห์ด้วย AI และข้อมูลดาวเทียม</div>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <button class="secondary-button" id="refreshButton">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M20 6v5h-5M4 18v-5h5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.2 9A7 7 0 0 0 6 6.5L4 11m2 4a7 7 0 0 0 12 2.5l2-4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            อัปเดตข้อมูล
+          </button>
+          <button class="primary-button" id="openZoneButton">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            เพิ่มเขตพื้นที่
+          </button>
+        </div>
+      </header>
+
+      <section class="content">
+        <div class="demo-banner">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M12 9v4m0 4h.01M10.3 4.5 2.7 18a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <div>
+            <strong>หน้าตัวอย่างสำหรับทดสอบ UI</strong><br />
+            จุดความร้อน ขอบเขตพื้นที่ และผลวิเคราะห์ในหน้านี้เป็นข้อมูลสาธิต ยังไม่ได้เชื่อมต่อข้อมูลดาวเทียมจริง
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <article class="stat-card">
+            <div class="stat-head">
+              <div>
+                <div class="stat-label">จุดความร้อนวันนี้</div>
+                <div class="stat-value">7</div>
+                <div class="stat-meta">เพิ่มขึ้น 2 จุดจากรอบก่อน</div>
+              </div>
+              <div class="stat-icon red">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 3C8.5 7 7 9.2 7 12.2A5 5 0 0 0 17 12c0-2.3-1.2-4.2-3.2-6.6.1 2.2-.6 3.6-1.7 4.9.1-2.6-.2-4.8-.1-7.3Z" stroke="currentColor" stroke-width="1.8"/></svg>
+              </div>
+            </div>
+          </article>
+
+          <article class="stat-card">
+            <div class="stat-head">
+              <div>
+                <div class="stat-label">เหตุความเสี่ยงสูง</div>
+                <div class="stat-value">2</div>
+                <div class="stat-meta">รอตรวจสอบเร่งด่วน</div>
+              </div>
+              <div class="stat-icon orange">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 8v4m0 4h.01M10.3 4.5 2.7 18a2 2 0 0 0 1.7 3h15.2a2 2 0 0 0 1.7-3L13.7 4.5a2 2 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </div>
+            </div>
+          </article>
+
+          <article class="stat-card">
+            <div class="stat-head">
+              <div>
+                <div class="stat-label">พื้นที่ติดตาม</div>
+                <div class="stat-value">12</div>
+                <div class="stat-meta">ป่า 5 · ชุมชน 4 · อื่น ๆ 3</div>
+              </div>
+              <div class="stat-icon blue">
+                <svg viewBox="0 0 24 24" fill="none"><path d="m4 7 5-3 6 3 5-3v13l-5 3-6-3-5 3V7Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 4v13m6-10v13" stroke="currentColor" stroke-width="1.8"/></svg>
+              </div>
+            </div>
+          </article>
+
+          <article class="stat-card">
+            <div class="stat-head">
+              <div>
+                <div class="stat-label">สถานะระบบ</div>
+                <div class="stat-value" style="font-size:24px; color:var(--success);">ปกติ</div>
+                <div class="stat-meta" id="lastUpdate">อัปเดตล่าสุด 13:45 น.</div>
+              </div>
+              <div class="stat-icon green">
+                <svg viewBox="0 0 24 24" fill="none"><path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="workspace">
+          <div>
+            <article class="map-card">
+              <div class="map-toolbar">
+                <div class="filter-group">
+                  <label for="riskFilter">ระดับความเสี่ยง</label>
+                  <select id="riskFilter">
+                    <option value="all">ทั้งหมด</option>
+                    <option value="critical">วิกฤต</option>
+                    <option value="high">สูง</option>
+                    <option value="medium">ปานกลาง</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label for="timeFilter">ช่วงเวลา</label>
+                  <select id="timeFilter">
+                    <option>วันนี้</option>
+                    <option>24 ชั่วโมงล่าสุด</option>
+                    <option>7 วันล่าสุด</option>
+                  </select>
+                </div>
+
+                <div class="toolbar-spacer"></div>
+
+                <button class="zone-toggle active" data-layer="forest">
+                  <span class="zone-dot" style="background:#2d8a57;"></span>
+                  เขตป่า
+                </button>
+                <button class="zone-toggle active" data-layer="factory">
+                  <span class="zone-dot" style="background:#7b7d85;"></span>
+                  โรงงาน
+                </button>
+                <button class="zone-toggle active" data-layer="community">
+                  <span class="zone-dot" style="background:#2e7dd7;"></span>
+                  ชุมชน
+                </button>
+              </div>
+
+              <div id="map"></div>
+
+              <div class="map-legend">
+                <div class="legend-item"><span class="legend-swatch" style="background:#d83a3a;"></span> วิกฤต</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#e59a18;"></span> สูง</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#2474d8;"></span> ปานกลาง</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#2d8a57;"></span> เขตป่า</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#7b7d85;"></span> เขตโรงงาน</div>
+                <div class="legend-item"><span class="legend-swatch" style="background:#2e7dd7;"></span> เขตชุมชน</div>
+              </div>
+            </article>
+
+            <article class="events-card">
+              <div class="events-head">
+                <div>
+                  <h2>เหตุการณ์ล่าสุด</h2>
+                  <span>เรียงตามระดับความเสี่ยงและเวลาที่ตรวจพบ</span>
+                </div>
+                <button class="secondary-button">ดูทั้งหมด</button>
+              </div>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>เหตุการณ์</th>
+                      <th>พื้นที่</th>
+                      <th>ตรวจพบ</th>
+                      <th>คะแนน AI</th>
+                      <th>ระดับ</th>
+                      <th>สถานะ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="eventTableBody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+
+          <aside class="detail-panel">
+            <div class="panel-empty" id="panelEmpty">
+              <svg viewBox="0 0 24 24" fill="none"><path d="m4 7 5-3 6 3 5-3v13l-5 3-6-3-5 3V7Z" stroke="currentColor" stroke-width="1.5"/><path d="M9 4v13m6-10v13" stroke="currentColor" stroke-width="1.5"/></svg>
+              <h3>เลือกจุดบนแผนที่</h3>
+              <p>กดที่จุดความร้อนหรือรายการเหตุการณ์ เพื่อดูคะแนน AI สาเหตุ และการดำเนินการ</p>
+            </div>
+
+            <div class="detail-content" id="detailContent">
+              <div class="detail-header">
+                <div>
+                  <h3 class="detail-title" id="detailTitle">เหตุไฟต้องสงสัย</h3>
+                  <div class="detail-id" id="detailId">EVENT-0001</div>
+                </div>
+                <span class="risk-pill critical" id="detailRisk">วิกฤต</span>
+              </div>
+
+              <section class="detail-section">
+                <div class="section-title">ข้อมูลจุดตรวจพบ</div>
+                <div class="info-grid">
+                  <div>
+                    <div class="info-label">ประเภทพื้นที่</div>
+                    <div class="info-value" id="detailArea">เขตป่า</div>
+                  </div>
+                  <div>
+                    <div class="info-label">จำนวนจุด</div>
+                    <div class="info-value" id="detailCount">4 จุด</div>
+                  </div>
+                  <div>
+                    <div class="info-label">ตรวจพบล่าสุด</div>
+                    <div class="info-value" id="detailTime">13:36 น.</div>
+                  </div>
+                  <div>
+                    <div class="info-label">ค่า FRP</div>
+                    <div class="info-value" id="detailFrp">31.4 MW</div>
+                  </div>
+                  <div style="grid-column:1/-1;">
+                    <div class="info-label">ตำแหน่ง</div>
+                    <div class="info-value" id="detailLocation">ตำบลขุนน่าน อำเภอเฉลิมพระเกียรติ จังหวัดน่าน</div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="detail-section">
+                <div class="section-title">ผลวิเคราะห์อัตโนมัติ</div>
+                <div class="score-box">
+                  <div class="score-number" id="detailScore">88</div>
+                  <div class="score-copy">
+                    <strong id="detailPrediction">มีแนวโน้มเป็นไฟป่า 87%</strong>
+                    <span>คะแนนนี้เป็นผลวิเคราะห์เบื้องต้นจากข้อมูลสาธิต</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="detail-section">
+                <div class="section-title">เหตุผลที่ระบบแจ้งเตือน</div>
+                <ul class="reason-list" id="detailReasons"></ul>
+              </section>
+
+              <div class="detail-actions">
+                <button class="secondary-button" id="ordinaryButton">เป็นกองไฟทั่วไป</button>
+                <button class="danger-button" id="confirmButton">ยืนยันเหตุไฟ</button>
+                <button class="primary-button" id="dispatchButton">ส่งทีมตรวจสอบทันที</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="zoneModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="zoneModalTitle">
+      <div class="modal-header">
+        <h2 id="zoneModalTitle">เพิ่มเขตพื้นที่</h2>
+        <button class="icon-button" id="closeZoneModal" aria-label="ปิด">
+          <svg viewBox="0 0 24 24" fill="none"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="draw-options">
+          <button class="draw-option active" data-draw="polygon">วาด Polygon</button>
+          <button class="draw-option" data-draw="circle">จุดและรัศมี</button>
+          <button class="draw-option" data-draw="line">เส้นและ Buffer</button>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="zoneName">ชื่อเขตพื้นที่</label>
+            <input id="zoneName" placeholder="เช่น ป่าชุมชนบ้านขุนน่าน" />
+          </div>
+
+          <div class="form-field">
+            <label for="zoneType">ประเภทพื้นที่</label>
+            <select id="zoneType">
+              <option>เขตป่า</option>
+              <option>เขตป่าอนุรักษ์</option>
+              <option>เขตเกษตร</option>
+              <option>เขตโรงงาน</option>
+              <option>เขตชุมชน</option>
+              <option>เขตบ่อขยะ</option>
+              <option>เขตเฝ้าระวังพิเศษ</option>
+              <option>เขตอื่น ๆ</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="zoneRisk">ระดับความสำคัญเริ่มต้น</label>
+            <select id="zoneRisk">
+              <option>สูง</option>
+              <option>ปานกลาง</option>
+              <option>ต่ำ</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="zoneNote">รายละเอียด</label>
+            <textarea id="zoneNote" placeholder="อธิบายพื้นที่ กฎแจ้งเตือน หรือข้อยกเว้น"></textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="secondary-button" id="cancelZoneModal">ยกเลิก</button>
+        <button class="primary-button" id="saveZoneButton">บันทึกเขตตัวอย่าง</button>
+      </div>
+    </div>
+  </div>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+
+  <script>
+    const events = [
+      {
+        id: "EVENT-0001",
+        title: "เหตุไฟต้องสงสัยในเขตป่า",
+        area: "เขตป่า",
+        location: "ตำบลขุนน่าน อำเภอเฉลิมพระเกียรติ จังหวัดน่าน",
+        time: "13:36 น.",
+        score: 88,
+        probability: 87,
+        risk: "critical",
+        riskText: "วิกฤต",
+        status: "แจ้งเร่งด่วน",
+        statusClass: "urgent",
+        count: 4,
+        frp: 31.4,
+        lat: 19.54,
+        lng: 101.10,
+        reasons: [
+          "จุดความร้อนอยู่ในเขตป่า",
+          "ตรวจพบ 4 จุดภายในระยะใกล้เคียง",
+          "ไม่พบข้อมูลการเผาที่ได้รับอนุญาต",
+          "ค่าความร้อนมีแนวโน้มสูงขึ้น"
+        ]
+      },
+      {
+        id: "EVENT-0002",
+        title: "จุดความร้อนใกล้แนวชุมชน",
+        area: "เขตชุมชนติดป่า",
+        location: "ตำบลห้วยโก๋น อำเภอเฉลิมพระเกียรติ จังหวัดน่าน",
+        time: "12:58 น.",
+        score: 74,
+        probability: 69,
+        risk: "high",
+        riskText: "สูง",
+        status: "กำลังวิเคราะห์",
+        statusClass: "analyzing",
+        count: 2,
+        frp: 18.7,
+        lat: 19.59,
+        lng: 101.02,
+        reasons: [
+          "อยู่ใกล้เขตป่าและชุมชน",
+          "ตรวจพบมากกว่าหนึ่งจุด",
+          "ยังไม่พบข้อมูลแหล่งความร้อนประจำ",
+          "ควรตรวจสอบทิศทางลมเพิ่มเติม"
+        ]
+      },
+      {
+        id: "EVENT-0003",
+        title: "ความร้อนภายในพื้นที่โรงงาน",
+        area: "เขตโรงงาน",
+        location: "พื้นที่อุตสาหกรรมสาธิต อำเภอเฉลิมพระเกียรติ จังหวัดน่าน",
+        time: "11:42 น.",
+        score: 46,
+        probability: 24,
+        risk: "medium",
+        riskText: "ปานกลาง",
+        status: "เฝ้าระวัง",
+        statusClass: "watch",
+        count: 1,
+        frp: 9.2,
+        lat: 19.565,
+        lng: 101.065,
+        reasons: [
+          "จุดอยู่ภายในเขตโรงงานที่ลงทะเบียน",
+          "ตรวจพบเพียงหนึ่งจุด",
+          "ค่า FRP อยู่ในช่วงเฝ้าระวัง",
+          "ยังไม่พบการขยายออกนอกพื้นที่โรงงาน"
+        ]
+      }
+    ];
+
+    const map = L.map("map", {
+      zoomControl: false
+    }).setView([19.56, 101.07], 11);
+
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+
+    const boundaryLayer = L.polygon(
+      [
+        [19.66, 100.98],
+        [19.65, 101.09],
+        [19.60, 101.17],
+        [19.50, 101.18],
+        [19.45, 101.09],
+        [19.47, 100.99],
+        [19.55, 100.94]
+      ],
+      {
+        color: "#176b4d",
+        weight: 2.5,
+        fillColor: "#78b59d",
+        fillOpacity: 0.08,
+        dashArray: "8 6"
+      }
+    ).addTo(map);
+
+    boundaryLayer.bindPopup(
+      '<div class="popup-title">ขอบเขตพื้นที่นำร่อง</div>' +
+      '<div class="popup-line">อำเภอเฉลิมพระเกียรติ จังหวัดน่าน</div>' +
+      '<div class="popup-line">รูปทรงนี้เป็นข้อมูลสาธิตสำหรับทดลอง UI</div>'
+    );
+
+    const layerGroups = {
+      forest: L.layerGroup().addTo(map),
+      factory: L.layerGroup().addTo(map),
+      community: L.layerGroup().addTo(map),
+      markers: L.layerGroup().addTo(map)
+    };
+
+    L.polygon(
+      [
+        [19.64, 101.075],
+        [19.61, 101.145],
+        [19.52, 101.16],
+        [19.48, 101.105],
+        [19.52, 101.075],
+        [19.59, 101.055]
+      ],
+      {
+        color: "#2d8a57",
+        fillColor: "#2d8a57",
+        fillOpacity: 0.18,
+        weight: 1.8
+      }
+    )
+      .bindPopup('<div class="popup-title">เขตป่าขุนน่าน</div><div class="popup-line">ระดับความสำคัญ: สูง</div>')
+      .addTo(layerGroups.forest);
+
+    L.circle([19.565, 101.065], {
+      radius: 850,
+      color: "#6b6e76",
+      fillColor: "#7b7d85",
+      fillOpacity: 0.2,
+      weight: 1.8
+    })
+      .bindPopup('<div class="popup-title">เขตโรงงานสาธิต</div><div class="popup-line">ใช้สำหรับทดสอบการลดระดับแจ้งเตือน</div>')
+      .addTo(layerGroups.factory);
+
+    L.polygon(
+      [
+        [19.615, 100.985],
+        [19.61, 101.035],
+        [19.565, 101.04],
+        [19.55, 100.995],
+        [19.575, 100.975]
+      ],
+      {
+        color: "#2e7dd7",
+        fillColor: "#2e7dd7",
+        fillOpacity: 0.14,
+        weight: 1.8
+      }
+    )
+      .bindPopup('<div class="popup-title">เขตชุมชนห้วยโก๋น</div><div class="popup-line">แจ้งเตือนเมื่อความร้อนผิดจากรูปแบบปกติ</div>')
+      .addTo(layerGroups.community);
+
+    function markerIcon(risk) {
+      return L.divIcon({
+        className: "",
+        html: '<div class="fire-marker ' + risk + '"><span>!</span></div>',
+        iconSize: [30, 30],
+        iconAnchor: [15, 25],
+        popupAnchor: [0, -24]
+      });
+    }
+
+    const eventMarkers = new Map();
+
+    events.forEach((event) => {
+      const marker = L.marker([event.lat, event.lng], {
+        icon: markerIcon(event.risk)
+      }).addTo(layerGroups.markers);
+
+      marker.bindPopup(
+        '<div class="popup-title">' + event.title + '</div>' +
+        '<div class="popup-line">คะแนน AI: ' + event.score + '/100</div>' +
+        '<div class="popup-line">ระดับ: ' + event.riskText + '</div>' +
+        '<div class="popup-line">คลิกจุดเพื่อดูรายละเอียด</div>'
+      );
+
+      marker.on("click", () => showEventDetail(event));
+      eventMarkers.set(event.id, marker);
+    });
+
+    function iconCheck() {
+      return '<svg viewBox="0 0 24 24" fill="none"><path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    }
+
+    function showEventDetail(event) {
+      document.getElementById("panelEmpty").style.display = "none";
+      const content = document.getElementById("detailContent");
+      content.classList.add("show");
+
+      document.getElementById("detailTitle").textContent = event.title;
+      document.getElementById("detailId").textContent = event.id;
+      document.getElementById("detailArea").textContent = event.area;
+      document.getElementById("detailCount").textContent = event.count + " จุด";
+      document.getElementById("detailTime").textContent = event.time;
+      document.getElementById("detailFrp").textContent = event.frp + " MW";
+      document.getElementById("detailLocation").textContent = event.location;
+      document.getElementById("detailScore").textContent = event.score;
+      document.getElementById("detailPrediction").textContent =
+        "มีแนวโน้มเป็นไฟป่า " + event.probability + "%";
+
+      const risk = document.getElementById("detailRisk");
+      risk.textContent = event.riskText;
+      risk.className = "risk-pill " + event.risk;
+
+      const reasons = document.getElementById("detailReasons");
+      reasons.innerHTML = event.reasons
+        .map((reason) => "<li>" + iconCheck() + "<span>" + reason + "</span></li>")
+        .join("");
+
+      map.flyTo([event.lat, event.lng], 13, { duration: 0.7 });
+    }
+
+    function renderTable(filter = "all") {
+      const tbody = document.getElementById("eventTableBody");
+      const filtered = filter === "all"
+        ? events
+        : events.filter((event) => event.risk === filter);
+
+      tbody.innerHTML = filtered.map((event) => `
+        <tr data-event-id="${event.id}">
+          <td>
+            <div class="event-name">${event.title}</div>
+            <div class="subtext">${event.id}</div>
+          </td>
+          <td>
+            <div>${event.area}</div>
+            <div class="subtext">${event.location}</div>
+          </td>
+          <td>${event.time}</td>
+          <td><strong>${event.score}/100</strong></td>
+          <td><span class="risk-pill ${event.risk}">${event.riskText}</span></td>
+          <td><span class="status-tag ${event.statusClass}">${event.status}</span></td>
+        </tr>
+      `).join("");
+
+      tbody.querySelectorAll("tr").forEach((row) => {
+        row.addEventListener("click", () => {
+          const event = events.find((item) => item.id === row.dataset.eventId);
+          if (event) {
+            showEventDetail(event);
+            const marker = eventMarkers.get(event.id);
+            if (marker) marker.openPopup();
+          }
+        });
+      });
+    }
+
+    renderTable();
+
+    document.getElementById("riskFilter").addEventListener("change", (event) => {
+      const value = event.target.value;
+      renderTable(value);
+
+      layerGroups.markers.clearLayers();
+      events
+        .filter((item) => value === "all" || item.risk === value)
+        .forEach((item) => {
+          const marker = L.marker([item.lat, item.lng], {
+            icon: markerIcon(item.risk)
+          }).addTo(layerGroups.markers);
+
+          marker.bindPopup(
+            '<div class="popup-title">' + item.title + '</div>' +
+            '<div class="popup-line">คะแนน AI: ' + item.score + '/100</div>' +
+            '<div class="popup-line">ระดับ: ' + item.riskText + '</div>'
+          );
+          marker.on("click", () => showEventDetail(item));
+          eventMarkers.set(item.id, marker);
+        });
+    });
+
+    document.querySelectorAll(".zone-toggle").forEach((button) => {
+      button.addEventListener("click", () => {
+        const layerName = button.dataset.layer;
+        const layer = layerGroups[layerName];
+
+        if (map.hasLayer(layer)) {
+          map.removeLayer(layer);
+          button.classList.remove("active");
+        } else {
+          map.addLayer(layer);
+          button.classList.add("active");
+        }
+      });
+    });
+
+    const zoneModal = document.getElementById("zoneModal");
+
+    function openZoneModal() {
+      zoneModal.classList.add("show");
+    }
+
+    function closeZoneModal() {
+      zoneModal.classList.remove("show");
+    }
+
+    document.getElementById("openZoneButton").addEventListener("click", openZoneModal);
+    document.getElementById("openZoneFromMenu").addEventListener("click", openZoneModal);
+    document.getElementById("closeZoneModal").addEventListener("click", closeZoneModal);
+    document.getElementById("cancelZoneModal").addEventListener("click", closeZoneModal);
+
+    zoneModal.addEventListener("click", (event) => {
+      if (event.target === zoneModal) closeZoneModal();
+    });
+
+    document.querySelectorAll(".draw-option").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll(".draw-option").forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+      });
+    });
+
+    document.getElementById("saveZoneButton").addEventListener("click", () => {
+      const zoneName = document.getElementById("zoneName").value.trim() || "เขตพื้นที่ตัวอย่าง";
+      const zoneType = document.getElementById("zoneType").value;
+
+      alert("บันทึกข้อมูลสาธิตแล้ว\\nชื่อ: " + zoneName + "\\nประเภท: " + zoneType);
+      closeZoneModal();
+    });
+
+    document.getElementById("refreshButton").addEventListener("click", () => {
+      const now = new Date();
+      const time = now.toLocaleTimeString("th-TH", {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+      document.getElementById("lastUpdate").textContent = "อัปเดตล่าสุด " + time + " น.";
+    });
+
+    document.getElementById("dispatchButton").addEventListener("click", () => {
+      alert("ส่งคำขอตรวจสอบพื้นที่แล้ว (ข้อมูลสาธิต)");
+    });
+
+    document.getElementById("confirmButton").addEventListener("click", () => {
+      alert("ยืนยันเหตุไฟแล้ว (ข้อมูลสาธิต)");
+    });
+
+    document.getElementById("ordinaryButton").addEventListener("click", () => {
+      alert("บันทึกว่าเป็นกองไฟทั่วไปแล้ว (ข้อมูลสาธิต)");
+    });
+
+    const sidebar = document.getElementById("sidebar");
+    document.getElementById("mobileMenu").addEventListener("click", () => {
+      sidebar.classList.toggle("open");
+    });
+  </script>
+</body>
+</html>

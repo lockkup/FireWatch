@@ -1,0 +1,158 @@
+.card {
+  margin-top: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.head {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.heading {
+  font-size: 16px;
+  margin: 0;
+}
+
+.subheading {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.viewAllButton {
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 800;
+  padding: 10px 14px;
+}
+
+.viewAllButton:hover {
+  background: var(--surface-2);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.table th {
+  color: var(--muted);
+  font-weight: 900;
+  background: var(--surface-2);
+}
+
+.table tbody tr {
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.table tbody tr:hover {
+  background: #f7fbf9;
+}
+
+.table tbody tr:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.selectedRow {
+  background: var(--primary-soft);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.eventName {
+  font-weight: 900;
+}
+
+.subtext {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+.riskPill {
+  display: inline-flex;
+  border-radius: 999px;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.critical {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.high {
+  background: var(--warning-soft);
+  color: #a86400;
+}
+
+.medium {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.low {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.statusTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.statusTag::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.analyzing {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.urgent {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.watch {
+  background: var(--neutral-soft);
+  color: var(--neutral);
+}

@@ -1,0 +1,51 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Python
+backend/venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Node
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# AI models (large binaries, versioned separately)
+backend/app/ai/model_versions/*.joblib
+
+# Editor/OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+
+# Secrets and certificates
+*.pem
+*.key
+*.crt
+*.cer
+*.pfx
+*.p12
+id_rsa*
+
+# Database dumps and local database files
+*.sql
+*.dump
+*.bak
+*.db
+*.sqlite
+*.sqlite3

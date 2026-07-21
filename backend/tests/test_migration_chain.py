@@ -1,0 +1,111 @@
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+
+# Uses Alembic's ScriptDirectory to inspect revision graph metadata
+# (revision ids, down_revision links, heads) by reading the migration
+# scripts on disk. This never connects to a database: ScriptDirectory only
+# parses migrations/versions/*.py for their revision/down_revision
+# identifiers -- it does not invoke env.py, open a MigrationContext, or run
+# any upgrade()/downgrade() function.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+VERSIONS_DIR = BACKEND_DIR / "migrations" / "versions"
+
+# alembic_version.version_num is VARCHAR(32) by default. A revision id
+# longer than this causes `alembic upgrade head` to apply all DDL
+# successfully and then fail while stamping alembic_version -- see the
+# Phase 2.1 migration-chain correction report.
+ALEMBIC_VERSION_NUM_MAX_LENGTH = 32
+
+
+def _script_directory() -> ScriptDirectory:
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    return ScriptDirectory.from_config(config)
+
+
+def _read(filename: str) -> str:
+    return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
+
+
+def test_exactly_two_migration_files_exist():
+    migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
+    assert migration_files == [
+        "0001_phase1_foundation.py",
+        "0002_hotspot_foundation.py",
+    ]
+
+
+def test_chain_has_exactly_two_revisions():
+    script = _script_directory()
+    revisions = list(script.walk_revisions())
+    assert len(revisions) == 2
+
+
+def test_chain_has_exactly_one_head():
+    script = _script_directory()
+    heads = script.get_heads()
+    assert heads == ["0002_hotspot_foundation"]
+
+
+def test_all_revision_identifiers_fit_alembic_version_column():
+    script = _script_directory()
+    for revision in script.walk_revisions():
+        assert len(revision.revision) <= ALEMBIC_VERSION_NUM_MAX_LENGTH, revision.revision
+
+
+def test_revision_0001_has_no_down_revision():
+    script = _script_directory()
+    revision = script.get_revision("0001_phase1_foundation")
+    assert revision.down_revision is None
+
+
+def test_revision_0002_points_to_revision_0001():
+    script = _script_directory()
+    revision = script.get_revision("0002_hotspot_foundation")
+    assert revision.down_revision == "0001_phase1_foundation"
+
+
+def test_no_disconnected_or_branched_revisions():
+    script = _script_directory()
+    # A branched or disconnected chain would produce more than one head.
+    assert len(script.get_heads()) == 1
+    # Walking from the head must reach both revisions in order.
+    ordered = [rev.revision for rev in script.walk_revisions()]
+    assert ordered == ["0002_hotspot_foundation", "0001_phase1_foundation"]
+
+
+def test_no_table_is_created_twice_across_the_chain():
+    phase1_source = _read("0001_phase1_foundation.py")
+    phase2_source = _read("0002_hotspot_foundation.py")
+
+    for table_name in ("area_type", "monitoring_area"):
+        create_call = f'op.create_table(\n        "{table_name}"'
+        assert phase1_source.count(create_call) == 1
+        assert create_call not in phase2_source
+
+    for table_name in ("hotspot_ingestion_run", "provider_sync_status", "satellite_hotspot"):
+        create_call = f'op.create_table(\n        "{table_name}"'
+        assert create_call not in phase1_source
+        assert phase2_source.count(create_call) == 1
+
+
+def test_phase1_migration_creates_only_area_type_and_monitoring_area():
+    phase1_source = _read("0001_phase1_foundation.py")
+    assert phase1_source.count("op.create_table(") == 2
+
+
+def test_no_occurrence_of_old_revision_identifier_remains():
+    # The old, too-long identifier must not linger anywhere under backend/
+    # (migration files, tests, or comments). Built via concatenation so
+    # this check file itself doesn't contain the literal string it is
+    # searching for.
+    backend_dir = BACKEND_DIR
+    old_identifier = "0002_hotspot_ingestion" + "_foundation"
+    offenders = []
+    for path in backend_dir.rglob("*.py"):
+        if "venv" in path.parts or "__pycache__" in path.parts:
+            continue
+        if old_identifier in path.read_text(encoding="utf-8"):
+            offenders.append(str(path))
+    assert offenders == []
