@@ -20,6 +20,7 @@ from app.integrations.firms.models import (
     FirmsCsvRowError,
     NormalizedSatelliteDetection,
     ParsedFirmsCsv,
+    ParsedFirmsDetection,
 )
 from app.integrations.firms.parser import parse_area_csv
 
@@ -38,6 +39,7 @@ __all__ = [
     "MIN_DAY_RANGE",
     "NormalizedSatelliteDetection",
     "ParsedFirmsCsv",
+    "ParsedFirmsDetection",
     "PROVIDER_NAME",
     "SUPPORTED_FIRMS_SOURCES",
     "parse_area_csv",

@@ -433,3 +433,97 @@ def test_fixture_headers_match_the_official_fourteen_column_format():
         columns = header_line.split(",")
         assert columns == _HEADER.split(","), fixture_name
         assert len(columns) == _OFFICIAL_COLUMN_COUNT
+
+
+# ---- raw_payload / ParsedFirmsDetection contract tests (Phase 2.3
+# integration extension: satellite_hotspot.raw_payload is NOT NULL and
+# must hold the true source CSV row, not a reconstruction of the
+# normalized detection).
+
+
+def test_raw_payload_preserves_exact_csv_values_including_whitespace():
+    csv_text = (
+        f"{_HEADER}\n"
+        " 19.5 , 101.1 ,330.0,0.4,0.4,2026-01-01, 530 , N20 , VIIRS ,  n  ,2.0NRT,290.0,10.0, D \n"
+    )
+
+    result = parse_area_csv(csv_text, provider="NASA_FIRMS", source_dataset="VIIRS_NOAA20_NRT")
+
+    assert result.errors == []
+    record = result.records[0]
+
+    # Raw payload: untouched, exact csv.DictReader values.
+    assert record.raw_payload["latitude"] == " 19.5 "
+    assert record.raw_payload["longitude"] == " 101.1 "
+    assert record.raw_payload["acq_time"] == " 530 "
+    assert record.raw_payload["satellite"] == " N20 "
+    assert record.raw_payload["instrument"] == " VIIRS "
+    assert record.raw_payload["confidence"] == "  n  "
+    assert record.raw_payload["daynight"] == " D "
+
+    # Normalized detection: trimmed and type-converted.
+    assert record.detection.latitude == Decimal("19.5")
+    assert record.detection.longitude == Decimal("101.1")
+    assert record.detection.satellite == "N20"
+    assert record.detection.instrument == "VIIRS"
+    assert record.detection.confidence_raw == "n"
+    assert record.detection.day_night == "D"
+
+
+def test_raw_payload_preserves_blank_cells_as_empty_strings():
+    csv_text = (
+        f"{_HEADER}\n"
+        "19.5,101.1,330.0,0.4,0.4,2026-01-01,530,N20,VIIRS,n,2.0NRT,,10.0,D\n"
+    )
+
+    result = parse_area_csv(csv_text, provider="NASA_FIRMS", source_dataset="VIIRS_NOAA20_NRT")
+
+    assert result.errors == []
+    record = result.records[0]
+
+    # Raw payload keeps the literal blank string from the CSV cell.
+    assert record.raw_payload["bright_ti5"] == ""
+    # Normalized detection turns the same blank cell into None.
+    assert record.detection.brightness_ti5 is None
+
+
+def test_raw_payload_dict_is_independent_per_row():
+    csv_text = (
+        f"{_HEADER}\n"
+        "19.5,101.1,330.0,0.4,0.4,2026-01-01,530,N20,VIIRS,n,2.0NRT,290.0,10.0,D\n"
+        "18.7,100.9,331.0,0.4,0.4,2026-01-01,545,N20,VIIRS,h,2.0NRT,291.0,11.0,N\n"
+    )
+
+    result = parse_area_csv(csv_text, provider="NASA_FIRMS", source_dataset="VIIRS_NOAA20_NRT")
+
+    assert result.errors == []
+    assert isinstance(result.records[0].raw_payload, dict)
+    result.records[0].raw_payload["latitude"] = "MUTATED"
+
+    assert result.records[1].raw_payload["latitude"] == "18.7"
+
+
+def test_invalid_rows_do_not_create_parsed_firms_detection_records():
+    csv_text = (
+        f"{_HEADER}\n"
+        "19.5,101.1,330.0,0.4,0.4,2026-01-01,530,N20,VIIRS,n,2.0NRT,290.0,10.0,D\n"
+        "19.5,101.1,330.0,0.4,0.4,2026-01-01,530,N20,VIIRS,n,2.0NRT,290.0,10.0,INVALID\n"
+    )
+
+    result = parse_area_csv(csv_text, provider="NASA_FIRMS", source_dataset="VIIRS_NOAA20_NRT")
+
+    assert len(result.records) == 1
+    assert len(result.errors) == 1
+    assert result.errors[0].row_number == 3
+
+
+def test_detections_property_matches_records_order():
+    result = parse_area_csv(
+        _read_fixture("viirs_noaa20_sample.csv"),
+        provider="NASA_FIRMS",
+        source_dataset="VIIRS_NOAA20_NRT",
+    )
+
+    assert result.errors == []
+    assert result.detections == [record.detection for record in result.records]
+    assert [d.latitude for d in result.detections] == [r.detection.latitude for r in result.records]

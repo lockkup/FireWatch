@@ -7,7 +7,12 @@ from decimal import Decimal, InvalidOperation
 from pydantic import ValidationError
 
 from app.integrations.firms.exceptions import FirmsCsvFormatError
-from app.integrations.firms.models import FirmsCsvRowError, NormalizedSatelliteDetection, ParsedFirmsCsv
+from app.integrations.firms.models import (
+    FirmsCsvRowError,
+    NormalizedSatelliteDetection,
+    ParsedFirmsCsv,
+    ParsedFirmsDetection,
+)
 
 # Required in the CSV header for the response to be usable at all. Every
 # other recognized column is optional -- if absent from the header, its
@@ -167,12 +172,19 @@ def parse_area_csv(csv_text: str, *, provider: str, source_dataset: str) -> Pars
             f"missing required column(s): {', '.join(missing_columns)}"
         )
 
-    detections: list[NormalizedSatelliteDetection] = []
+    records: list[ParsedFirmsDetection] = []
     errors: list[FirmsCsvRowError] = []
     for row_number, row in enumerate(reader, start=2):  # header is row 1
+        # A fresh dict, captured before any stripping/normalization/type
+        # conversion, so it holds the exact csv.DictReader values for this
+        # row (including blank strings and surrounding whitespace) and is
+        # immune to any later mutation of the reader's own row object.
+        raw_payload = dict(row)
         try:
-            detections.append(_parse_row(row, provider=provider, source_dataset=source_dataset))
+            detection = _parse_row(row, provider=provider, source_dataset=source_dataset)
         except ValueError as exc:
             errors.append(FirmsCsvRowError(row_number=row_number, message=str(exc)))
+            continue
+        records.append(ParsedFirmsDetection(detection=detection, raw_payload=raw_payload))
 
-    return ParsedFirmsCsv(detections=detections, errors=errors)
+    return ParsedFirmsCsv(records=records, errors=errors)

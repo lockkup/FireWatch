@@ -139,15 +139,43 @@ class FirmsCsvRowError:
 
 
 @dataclass(frozen=True)
+class ParsedFirmsDetection:
+    """One successfully parsed CSV row, paired with its true source data.
+
+    detection is the normalized, typed, provider-neutral representation
+    (see NormalizedSatelliteDetection). raw_payload is the exact
+    csv.DictReader mapping for that row, before any stripping,
+    normalization, Decimal conversion, or datetime conversion -- this is
+    what satellite_hotspot.raw_payload (NOT NULL) is populated from at
+    persistence time (Phase 2.3+), so the original provider row is never
+    lost or reconstructed from the normalized value. Never contains
+    FIRMS_MAP_KEY -- a CSV row has no notion of the map key used to fetch
+    it.
+    """
+
+    detection: NormalizedSatelliteDetection
+    raw_payload: dict[str, str | None]
+
+
+@dataclass(frozen=True)
 class ParsedFirmsCsv:
     """Result of parsing one FIRMS Area CSV response.
 
-    detections holds every row that parsed successfully; errors holds one
-    FirmsCsvRowError per row that was skipped. A row-level problem never
-    aborts parsing of the rest of the file -- only a whole-response
-    problem (missing required columns, non-CSV content) raises
-    FirmsCsvFormatError instead of returning a ParsedFirmsCsv at all.
+    records holds one ParsedFirmsDetection per row that parsed
+    successfully, in CSV row order; errors holds one FirmsCsvRowError per
+    row that was skipped. A row-level problem never aborts parsing of the
+    rest of the file -- only a whole-response problem (missing required
+    columns, non-CSV content) raises FirmsCsvFormatError instead of
+    returning a ParsedFirmsCsv at all.
+
+    detections is a read-only convenience view over records, preserved for
+    backward compatibility with code written against the original
+    Phase 2.2 contract (detections: list[NormalizedSatelliteDetection]).
     """
 
-    detections: list[NormalizedSatelliteDetection] = field(default_factory=list)
+    records: list[ParsedFirmsDetection] = field(default_factory=list)
     errors: list[FirmsCsvRowError] = field(default_factory=list)
+
+    @property
+    def detections(self) -> list[NormalizedSatelliteDetection]:
+        return [record.detection for record in self.records]
