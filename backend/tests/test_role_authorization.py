@@ -8,6 +8,7 @@ from app.api.deps import RoleConfigurationError, get_current_user, require_role
 from app.api.endpoints.auth import router as auth_router
 from app.core.database import get_db
 from app.core.security import GENERIC_ROLE_FAILURE_MESSAGE, hash_password, hash_token, now_naive_utc
+from app.models.audit_log import AuditLog
 from app.models.user import AppUser
 from app.models.user_session import UserSession
 
@@ -31,14 +32,22 @@ class FakeSession:
         self._pending: list = []
         self._users: dict[int, AppUser] = {}
         self._sessions: dict[int, UserSession] = {}
+        self._audit_logs: dict[int, AuditLog] = {}
         self._next_user_id = 1
         self._next_session_id = 1
+        self._next_audit_log_id = 1
+        self.force_error_on_next_audit_flush: Exception | None = None
 
     def add(self, obj) -> None:
         self._pending.append(obj)
 
     def flush(self) -> None:
         for obj in list(self._pending):
+            if isinstance(obj, AuditLog) and self.force_error_on_next_audit_flush is not None:
+                error = self.force_error_on_next_audit_flush
+                self.force_error_on_next_audit_flush = None
+                self._pending.remove(obj)
+                raise error
             if isinstance(obj, AppUser):
                 if obj.user_id is None:
                     obj.user_id = self._next_user_id
@@ -49,6 +58,11 @@ class FakeSession:
                     obj.session_id = self._next_session_id
                     self._next_session_id += 1
                 self._sessions[obj.session_id] = obj
+            elif isinstance(obj, AuditLog):
+                if obj.audit_log_id is None:
+                    obj.audit_log_id = self._next_audit_log_id
+                    self._next_audit_log_id += 1
+                self._audit_logs[obj.audit_log_id] = obj
             self._pending.remove(obj)
 
     def scalar(self, stmt):
@@ -331,6 +345,100 @@ def test_viewer_cannot_reach_either_protected_route(client, fake_db):
 
     assert client.get("/api/test/operator-only").status_code == 403
     assert client.get("/api/test/field-officer-only").status_code == 403
+
+
+# ---- authorization-denial audit logging (Phase 2.4c) -----------------------
+
+
+def test_disallowed_role_creates_exactly_one_denial_audit_row(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+    audit_count_after_login = len(fake_db._audit_logs)  # login itself is audited
+
+    response = client.get("/api/test/operator-only")
+
+    assert response.status_code == 403
+    assert len(fake_db._audit_logs) == audit_count_after_login + 1
+    denial_audit = next(
+        log for log in fake_db._audit_logs.values() if log.action == "auth.authorization.denied"
+    )
+    assert denial_audit.result == "failure"
+    assert denial_audit.resource_type == "route"
+    assert denial_audit.resource_id == "/api/test/operator-only"
+
+
+def test_disallowed_role_denial_audit_metadata_only_contains_required_roles(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+
+    client.get("/api/test/operator-only")
+
+    denial_audit = next(
+        log for log in fake_db._audit_logs.values() if log.action == "auth.authorization.denied"
+    )
+    assert denial_audit.metadata_json == {"required_roles": ["operator"]}
+
+
+def test_denial_audit_never_stores_cookies_headers_body_or_query_values(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+    session_cookie = client.cookies.get("firewatch_session")
+    csrf_cookie = client.cookies.get("firewatch_csrf")
+
+    client.post(
+        "/api/test/operator-only",
+        json={"role": "admin", "secret": "should-not-be-stored"},
+        params={"role": "admin"},
+        headers={"X-Role": "admin"},
+    )
+
+    denial_audit = next(
+        log for log in fake_db._audit_logs.values() if log.action == "auth.authorization.denied"
+    )
+    serialized = str(denial_audit.metadata_json) + denial_audit.route + denial_audit.action
+    assert session_cookie not in serialized
+    assert csrf_cookie not in serialized
+    assert "should-not-be-stored" not in serialized
+    assert denial_audit.metadata_json == {"required_roles": ["operator"]}
+
+
+def test_allowed_role_creates_no_denial_audit_row(client, fake_db):
+    _seed_user(fake_db, role="operator")
+    _login(client)
+    audit_count_after_login = len(fake_db._audit_logs)
+
+    response = client.get("/api/test/operator-only")
+
+    assert response.status_code == 200
+    assert len(fake_db._audit_logs) == audit_count_after_login
+    assert not any(log.action == "auth.authorization.denied" for log in fake_db._audit_logs.values())
+
+
+def test_admin_override_creates_no_denial_audit_row(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+    audit_count_after_login = len(fake_db._audit_logs)
+
+    response = client.get("/api/test/operator-only")
+
+    assert response.status_code == 200
+    assert len(fake_db._audit_logs) == audit_count_after_login
+    assert not any(log.action == "auth.authorization.denied" for log in fake_db._audit_logs.values())
+
+
+def test_audit_persistence_failure_never_permits_access(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+    fake_db.force_error_on_next_audit_flush = RuntimeError("simulated audit write failure")
+
+    response = client.get("/api/test/operator-only")
+
+    # Access is denied either way, but the failure must surface as a
+    # generic 503 (audit could not be recorded), never a 200, and never
+    # a 403 that silently swallowed the persistence failure.
+    assert response.status_code == 503
+    assert "database" not in response.json()["detail"].lower()
+    assert "sql" not in response.json()["detail"].lower()
 
 
 # ---- role cannot be spoofed via request body/query/header -----------------

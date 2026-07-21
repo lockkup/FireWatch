@@ -150,13 +150,60 @@ def test_script_has_no_functional_guts_ess_reference():
     assert "check-in" not in source
 
 
-def test_script_only_touches_app_user_table():
+def test_script_only_touches_app_user_and_audit_log_tables():
+    # Phase 2.4c: the script now also writes exactly one
+    # auth.bootstrap_admin.created audit row alongside the new admin
+    # account -- it must still never touch anything beyond these two
+    # tables (no user-management API, no GUTS ESS reference, etc).
     source = _read_script_source()
     assert "AppUser" in source
     assert "UserRepository" in source
-    assert "audit_log" not in source
+    assert "AuditService" in source
 
 
 def test_script_docstring_states_it_is_not_run_by_automated_tests():
     source = _read_script_source()
     assert "Not executed as part of any automated test" in source
+
+
+# ---- bootstrap-admin audit logging (Phase 2.4c) -----------------------------
+
+
+def test_script_creates_exactly_one_bootstrap_admin_audit_row():
+    source = _read_script_source()
+    assert "from app.services.audit_service import" in source
+    assert "AUDIT_ACTION_BOOTSTRAP_ADMIN_CREATED" in source
+    body = _function_body(source, "create_admin")
+    assert body.count("AuditService(db).record(") == 1
+    assert "action=AUDIT_ACTION_BOOTSTRAP_ADMIN_CREATED" in body
+
+
+def test_script_bootstrap_admin_audit_uses_the_new_user_id():
+    body = _function_body(_read_script_source(), "create_admin")
+    assert "actor_user_id=user.user_id" in body
+    assert "resource_id=str(user.user_id)" in body
+
+
+def test_script_user_creation_and_audit_row_commit_together():
+    # The AuditService.record(...) call must happen after the user is
+    # added but before the single db.commit() -- both are flushed into
+    # the same not-yet-committed transaction, so one commit() persists
+    # both, and the existing except BaseException: db.rollback() (see
+    # test_script_rolls_back_on_any_unexpected_exception) discards both
+    # if anything fails in between.
+    body = _function_body(_read_script_source(), "create_admin")
+    add_user_index = body.index("repository.add_user(user)")
+    audit_index = body.index("AuditService(db).record(")
+    commit_index = body.rindex("db.commit()")
+    assert add_user_index < audit_index < commit_index
+
+
+def test_script_never_prints_the_audit_row():
+    # The success message must still only ever reference username/user_id
+    # (see test_script_success_message_only_includes_username_and_user_id)
+    # -- confirm no audit-specific detail leaks into any print() call.
+    source = _read_script_source()
+    for line in source.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("print("):
+            assert "audit" not in stripped.lower()

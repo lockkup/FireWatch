@@ -7,6 +7,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import hash_password
 from app.main import app
+from app.models.audit_log import AuditLog
 from app.models.user import AppUser
 from app.models.user_session import UserSession
 
@@ -24,8 +25,10 @@ class FakeSession:
         self._pending: list = []
         self._users: dict[int, AppUser] = {}
         self._sessions: dict[int, UserSession] = {}
+        self._audit_logs: dict[int, AuditLog] = {}
         self._next_user_id = 1
         self._next_session_id = 1
+        self._next_audit_log_id = 1
 
     def add(self, obj) -> None:
         self._pending.append(obj)
@@ -42,6 +45,11 @@ class FakeSession:
                     obj.session_id = self._next_session_id
                     self._next_session_id += 1
                 self._sessions[obj.session_id] = obj
+            elif isinstance(obj, AuditLog):
+                if obj.audit_log_id is None:
+                    obj.audit_log_id = self._next_audit_log_id
+                    self._next_audit_log_id += 1
+                self._audit_logs[obj.audit_log_id] = obj
             self._pending.remove(obj)
 
     def scalar(self, stmt):
@@ -404,6 +412,56 @@ def test_logout_cookie_deletion_reflects_configured_secure_and_samesite(fake_db)
             assert "samesite=strict" in header.lower()
     finally:
         app.dependency_overrides.pop(get_settings, None)
+
+
+# ---- audit logging (Phase 2.4c), exercised over real HTTP -----------------
+
+
+def test_successful_login_over_http_creates_a_success_audit_row(client, fake_db):
+    _seed_user(fake_db)
+
+    client.post("/api/auth/login", json={"username": "officer.somchai", "password": DUMMY_PASSWORD})
+
+    assert len(fake_db._audit_logs) == 1
+    (audit_log,) = fake_db._audit_logs.values()
+    assert audit_log.action == "auth.login.success"
+    assert audit_log.route == "/api/auth/login"
+    assert audit_log.http_method == "POST"
+
+
+def test_failed_login_over_http_creates_a_failure_audit_row(client, fake_db):
+    response = client.post("/api/auth/login", json={"username": "nobody", "password": DUMMY_PASSWORD})
+
+    assert response.status_code == 401
+    assert len(fake_db._audit_logs) == 1
+    (audit_log,) = fake_db._audit_logs.values()
+    assert audit_log.action == "auth.login.failure"
+    assert audit_log.actor_user_id is None
+
+
+def test_successful_logout_over_http_creates_a_success_audit_row(client, fake_db):
+    _seed_user(fake_db)
+    client.post("/api/auth/login", json={"username": "officer.somchai", "password": DUMMY_PASSWORD})
+    csrf_token = client.cookies.get("firewatch_csrf")
+    audit_count_after_login = len(fake_db._audit_logs)
+
+    client.post("/api/auth/logout", headers={"x-csrf-token": csrf_token})
+
+    assert len(fake_db._audit_logs) == audit_count_after_login + 1
+    logout_audit = next(
+        log for log in fake_db._audit_logs.values() if log.action == "auth.logout.success"
+    )
+    assert logout_audit.route == "/api/auth/logout"
+
+
+def test_getting_me_does_not_create_any_audit_row(client, fake_db):
+    _seed_user(fake_db)
+    client.post("/api/auth/login", json={"username": "officer.somchai", "password": DUMMY_PASSWORD})
+    audit_count_after_login = len(fake_db._audit_logs)
+
+    client.get("/api/auth/me")
+
+    assert len(fake_db._audit_logs) == audit_count_after_login
 
 
 # ---- CORS remains restricted --------------------------------------------------

@@ -48,6 +48,15 @@ from app.core.security import hash_password  # noqa: E402
 from app.models.user import AppUser  # noqa: E402
 from app.repositories.user_repository import UserRepository  # noqa: E402
 from app.schemas.user import AppUserCreate  # noqa: E402
+from app.services.audit_service import (  # noqa: E402
+    AUDIT_ACTION_BOOTSTRAP_ADMIN_CREATED,
+    AUDIT_RESULT_SUCCESS,
+    CLI_HTTP_METHOD,
+    CLI_ROUTE,
+    RESOURCE_TYPE_APP_USER,
+    AuditService,
+    build_audit_context,
+)
 
 
 def _prompt_for_new_admin() -> AppUserCreate:
@@ -91,6 +100,27 @@ def create_admin() -> None:
             role=payload.role,
         )
         repository.add_user(user)
+
+        # The audit row is added to the same (not-yet-committed)
+        # transaction as the new admin account -- one db.commit() below
+        # persists both together, so no audit row can ever claim success
+        # if the user creation itself is rolled back.
+        audit_context = build_audit_context(
+            request_id=None,
+            http_method=CLI_HTTP_METHOD,
+            route=CLI_ROUTE,
+            source_ip=None,
+            user_agent=None,
+        )
+        AuditService(db).record(
+            action=AUDIT_ACTION_BOOTSTRAP_ADMIN_CREATED,
+            resource_type=RESOURCE_TYPE_APP_USER,
+            resource_id=str(user.user_id),
+            result=AUDIT_RESULT_SUCCESS,
+            context=audit_context,
+            actor_user_id=user.user_id,
+        )
+
         db.commit()
         print(f"Admin account {payload.username!r} created (user_id={user.user_id}).")
     except BaseException:

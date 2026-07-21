@@ -11,18 +11,29 @@ from app.core.security import (
     AuthPersistenceError,
 )
 from app.models.user import AppUser
+from app.services.audit_service import (
+    AUDIT_ACTION_AUTHORIZATION_DENIED,
+    AUDIT_RESULT_FAILURE,
+    RESOURCE_TYPE_ROUTE,
+    AuditContext,
+    AuditService,
+    build_audit_context,
+)
 from app.services.auth_service import AuthService
 
-# ---- Shared FastAPI dependency plumbing for authentication (Phase 2.4a)
-# and role-based authorization (Phase 2.4b). get_current_user() is the
-# single place that reads the session cookie and calls
+# ---- Shared FastAPI dependency plumbing for authentication (Phase 2.4a),
+# role-based authorization (Phase 2.4b), and the audit context/denial
+# logging that Phase 2.4c adds on top of require_role(). get_current_user()
+# is the single place that reads the session cookie and calls
 # AuthService.get_current_user() -- every endpoint that needs "who is
 # making this request" (including every require_role()-protected
 # endpoint) depends on this one function rather than re-implementing
 # cookie parsing, session-hash lookup, or inactive/expired/revoked
-# rejection itself.
+# rejection itself. 401 rejections from get_current_user() are not
+# audited in this phase -- only a 403 role denial is (see require_role()).
 
 _ADMIN_ROLE = "admin"
+_REQUEST_ID_HEADER = "x-request-id"
 
 
 class RoleConfigurationError(ValueError):
@@ -43,6 +54,33 @@ def persistence_error() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Authentication service is temporarily unavailable.",
+    )
+
+
+def authorization_denied_persistence_error() -> HTTPException:
+    """A safe, generic 503 for when the required auth.authorization.denied
+    audit row cannot be persisted -- deliberately distinct in wording from
+    persistence_error() but identical in never exposing database or
+    driver details."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Authorization service is temporarily unavailable.",
+    )
+
+
+def extract_audit_context(request: Request) -> AuditContext:
+    """Builds a safe AuditContext from a Starlette Request -- only
+    request_id (from an existing X-Request-Id header if present and
+    valid, else a freshly generated UUID), HTTP method, the resolved
+    route path (never the raw query string), source IP, and a
+    length-truncated User-Agent. Never reads cookies, Authorization
+    headers, or the request body."""
+    return build_audit_context(
+        request_id=request.headers.get(_REQUEST_ID_HEADER),
+        http_method=request.method,
+        route=request.url.path,
+        source_ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
     )
 
 
@@ -102,12 +140,46 @@ def require_role(*allowed_roles: str):
         )
 
     allowed_role_set = frozenset(allowed_roles)
+    sorted_allowed_roles = sorted(allowed_role_set)
 
-    def _require_role(user: AppUser = Depends(get_current_user)) -> AppUser:
-        if user.role != _ADMIN_ROLE and user.role not in allowed_role_set:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail=GENERIC_ROLE_FAILURE_MESSAGE
+    def _require_role(
+        request: Request,
+        user: AppUser = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> AppUser:
+        if user.role == _ADMIN_ROLE or user.role in allowed_role_set:
+            return user
+
+        # A denial is itself a standalone audited event -- there is no
+        # larger business transaction for this request to join (it is
+        # being rejected before reaching any endpoint handler), so this
+        # dependency owns and commits its own audit row, exactly as
+        # AuthService does for a standalone failed-login event.
+        context = extract_audit_context(request)
+        try:
+            AuditService(db).record(
+                action=AUDIT_ACTION_AUTHORIZATION_DENIED,
+                resource_type=RESOURCE_TYPE_ROUTE,
+                resource_id=context.route,
+                result=AUDIT_RESULT_FAILURE,
+                context=context,
+                actor_user_id=user.user_id,
+                metadata={"required_roles": sorted_allowed_roles},
             )
-        return user
+            db.commit()
+        except Exception as exc:
+            # Deliberately broad: never permit access if the denial
+            # cannot be durably recorded, regardless of the failure's
+            # exact type (a database error, or -- though not expected
+            # here, since `sorted_allowed_roles` is always a small list
+            # of known-good role strings -- a metadata-sanitization
+            # error). Fail closed with a generic message; no database or
+            # driver detail is ever included.
+            db.rollback()
+            raise authorization_denied_persistence_error() from exc
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=GENERIC_ROLE_FAILURE_MESSAGE
+        )
 
     return _require_role

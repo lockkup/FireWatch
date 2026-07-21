@@ -23,6 +23,17 @@ from app.models.user import AppUser
 from app.models.user_session import UserSession
 from app.repositories.session_repository import SessionRepository
 from app.repositories.user_repository import UserRepository
+from app.services.audit_service import (
+    AUDIT_ACTION_LOGIN_FAILURE,
+    AUDIT_ACTION_LOGIN_SUCCESS,
+    AUDIT_ACTION_LOGOUT_SUCCESS,
+    AUDIT_RESULT_FAILURE,
+    AUDIT_RESULT_SUCCESS,
+    RESOURCE_TYPE_APP_USER,
+    RESOURCE_TYPE_USER_SESSION,
+    AuditContext,
+    AuditService,
+)
 
 
 @dataclass(frozen=True)
@@ -38,12 +49,16 @@ class LoginResult:
 
 
 class AuthService:
-    """Login, session validation, and logout for Phase 2.4a.
+    """Login, session validation, and logout for Phase 2.4a, plus the
+    Phase 2.4c audit rows that accompany login/logout.
 
-    Owns every transaction boundary: repositories here only ever flush,
-    never commit or roll back (see UserRepository/SessionRepository).
-    Does not implement general role-based authorization (Phase 2.4b) or
-    audit logging (Phase 2.4c).
+    Owns every transaction boundary: repositories here (including
+    AuditLogRepository, via AuditService) only ever flush, never commit
+    or roll back. Every audit row this service writes is added to the
+    same transaction as the business mutation it accompanies -- a single
+    self._db.commit() persists both together, and a single rollback on
+    failure discards both. Does not implement general role-based
+    authorization (Phase 2.4b's require_role() covers that separately).
     """
 
     def __init__(
@@ -53,11 +68,13 @@ class AuthService:
         settings: Settings | None = None,
         user_repository: UserRepository | None = None,
         session_repository: SessionRepository | None = None,
+        audit_service: AuditService | None = None,
     ) -> None:
         self._db = db
         self._settings = settings or get_settings()
         self._users = user_repository or UserRepository(db)
         self._sessions = session_repository or SessionRepository(db)
+        self._audit = audit_service or AuditService(db)
 
     # ---- login ----------------------------------------------------------
 
@@ -68,6 +85,7 @@ class AuthService:
         password: str,
         user_agent: str | None,
         ip_address: str | None,
+        audit_context: AuditContext,
     ) -> LoginResult:
         normalized_username = normalize_username(username)
 
@@ -80,6 +98,14 @@ class AuthService:
                 # password attempt -- reduces (does not eliminate)
                 # username enumeration via response timing.
                 perform_dummy_password_verification()
+                self._audit.record(
+                    action=AUDIT_ACTION_LOGIN_FAILURE,
+                    resource_type=RESOURCE_TYPE_APP_USER,
+                    result=AUDIT_RESULT_FAILURE,
+                    context=audit_context,
+                    actor_user_id=None,
+                )
+                self._db.commit()
                 raise AuthenticationError(GENERIC_AUTH_FAILURE_MESSAGE)
 
             # Exactly one Argon2 verification happens on every path that
@@ -90,13 +116,35 @@ class AuthService:
             # username takes the same Argon2-bound time regardless of
             # account state, closing the timing side channel that would
             # otherwise let account state be inferred from response time.
+            # Every failure branch below now performs exactly one audit
+            # write + commit, uniformly -- this doesn't reintroduce a
+            # timing signal, since all four rejection paths (nonexistent
+            # username, wrong password, inactive, locked) pay the same
+            # one-Argon2-op-plus-one-commit cost.
             is_valid, rehashed_password = verify_password(password, user.password_hash)
 
             if self._is_locked_or_inactive(user):
+                self._audit.record(
+                    action=AUDIT_ACTION_LOGIN_FAILURE,
+                    resource_type=RESOURCE_TYPE_APP_USER,
+                    resource_id=str(user.user_id),
+                    result=AUDIT_RESULT_FAILURE,
+                    context=audit_context,
+                    actor_user_id=user.user_id,
+                )
+                self._db.commit()
                 raise AuthenticationError(GENERIC_AUTH_FAILURE_MESSAGE)
 
             if not is_valid:
                 self._record_failed_attempt(user)
+                self._audit.record(
+                    action=AUDIT_ACTION_LOGIN_FAILURE,
+                    resource_type=RESOURCE_TYPE_APP_USER,
+                    resource_id=str(user.user_id),
+                    result=AUDIT_RESULT_FAILURE,
+                    context=audit_context,
+                    actor_user_id=user.user_id,
+                )
                 self._db.commit()
                 raise AuthenticationError(GENERIC_AUTH_FAILURE_MESSAGE)
 
@@ -117,6 +165,14 @@ class AuthService:
                 ip_address=ip_address,
             )
             self._sessions.add_session(session)
+            self._audit.record(
+                action=AUDIT_ACTION_LOGIN_SUCCESS,
+                resource_type=RESOURCE_TYPE_APP_USER,
+                resource_id=str(user.user_id),
+                result=AUDIT_RESULT_SUCCESS,
+                context=audit_context,
+                actor_user_id=user.user_id,
+            )
             self._db.commit()
         except AuthenticationError:
             raise
@@ -195,9 +251,10 @@ class AuthService:
         raw_session_token: str | None,
         csrf_cookie: str | None,
         csrf_header: str | None,
+        audit_context: AuditContext,
     ) -> None:
         try:
-            session, _user = self._load_valid_session_and_active_user(raw_session_token)
+            session, user = self._load_valid_session_and_active_user(raw_session_token)
         except SQLAlchemyError as exc:
             self._db.rollback()
             raise AuthPersistenceError(
@@ -217,6 +274,14 @@ class AuthService:
 
         try:
             self._sessions.revoke(session)
+            self._audit.record(
+                action=AUDIT_ACTION_LOGOUT_SUCCESS,
+                resource_type=RESOURCE_TYPE_USER_SESSION,
+                resource_id=str(session.session_id),
+                result=AUDIT_RESULT_SUCCESS,
+                context=audit_context,
+                actor_user_id=user.user_id,
+            )
             self._db.commit()
         except SQLAlchemyError as exc:
             self._db.rollback()

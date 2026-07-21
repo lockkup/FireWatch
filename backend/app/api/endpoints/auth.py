@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import generic_auth_error, get_current_user, persistence_error
+from app.api.deps import extract_audit_context, generic_auth_error, get_current_user, persistence_error
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import (
@@ -59,6 +59,7 @@ def login(
             password=payload.password,
             user_agent=request.headers.get("user-agent"),
             ip_address=request.client.host if request.client else None,
+            audit_context=extract_audit_context(request),
         )
     except AuthenticationError as exc:
         raise generic_auth_error() from exc
@@ -95,6 +96,7 @@ def logout(
             raw_session_token=raw_session_token,
             csrf_cookie=csrf_cookie,
             csrf_header=csrf_header,
+            audit_context=extract_audit_context(request),
         )
     except AuthenticationError as exc:
         raise generic_auth_error() from exc
