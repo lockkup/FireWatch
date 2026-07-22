@@ -20,6 +20,26 @@ class MonitoringAreaRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
+    # NOTE: list_active_with_boundary() is deliberately defined before
+    # list() below -- a `-> list[MonitoringArea]` return annotation
+    # written *after* a method named `list` is defined would resolve
+    # `list` against this class's own `list` method (shadowed in the
+    # class body's namespace at definition time), not the builtin,
+    # raising `TypeError: 'function' object is not subscriptable`.
+    def list_active_with_boundary(self) -> list[MonitoringArea]:
+        """Active monitoring areas with a configured boundary, in
+        deterministic primary-key order -- the candidate set for
+        polygon-containment resolution (Phase 2.6). Never used for
+        containment math itself; that belongs to geometry_service."""
+        return list(
+            self._db.scalars(
+                select(MonitoringArea)
+                .where(MonitoringArea.is_active.is_(True))
+                .where(MonitoringArea.boundary_geojson.isnot(None))
+                .order_by(MonitoringArea.monitoring_area_id)
+            )
+        )
+
     def list(self, *, skip: int = 0, limit: int = 100) -> list[MonitoringArea]:
         return list(
             self._db.scalars(

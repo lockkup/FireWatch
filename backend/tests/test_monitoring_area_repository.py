@@ -1,11 +1,28 @@
 from pathlib import Path
 
+from sqlalchemy.sql.elements import Null, True_
+
 from app.models.monitoring_area import MonitoringArea
 from app.repositories.monitoring_area_repository import MonitoringAreaRepository
 
 # ---- Repository tests only. FakeSession below is a lightweight,
 # purpose-built in-memory stand-in for sqlalchemy.orm.Session: no real
 # engine, no real database connection, no SQLite, no MySQL, no Docker.
+
+
+def _criterion_matches(area, criterion) -> bool:
+    """Evaluates one `.where(...)` clause element from a compiled Select
+    against a single in-memory MonitoringArea -- only the two operator
+    shapes MonitoringAreaRepository actually emits (`.is_(True)` and
+    `.isnot(None)`) are supported, which is all this fake ever needs."""
+    column_key = criterion.left.key
+    value = getattr(area, column_key)
+    operator_name = criterion.operator.__name__
+    if operator_name == "is_":
+        return value is True if isinstance(criterion.right, True_) else value is None
+    if operator_name == "is_not":
+        return value is not None if isinstance(criterion.right, Null) else value != criterion.right.value
+    raise NotImplementedError(f"FakeSession does not support operator {operator_name!r}")
 
 
 class FakeSession:
@@ -40,7 +57,11 @@ class FakeSession:
         return None
 
     def scalars(self, stmt):
-        ordered = sorted(self._monitoring_areas.values(), key=lambda a: a.monitoring_area_id)
+        candidates = list(self._monitoring_areas.values())
+        for criterion in stmt._where_criteria:
+            candidates = [area for area in candidates if _criterion_matches(area, criterion)]
+
+        ordered = sorted(candidates, key=lambda a: a.monitoring_area_id)
         offset = stmt._offset_clause.value if stmt._offset_clause is not None else 0
         limit = stmt._limit_clause.value if stmt._limit_clause is not None else None
         window = ordered[offset:] if limit is None else ordered[offset : offset + limit]
@@ -165,6 +186,74 @@ def test_repository_never_calls_commit_or_rollback():
     repository.get_by_id(stored.monitoring_area_id)
     repository.find_by_area_code(stored.area_code)
     repository.list()
+
+    assert session_store.commit_count == 0
+    assert session_store.rollback_count == 0
+
+
+# ---- list_active_with_boundary() (Phase 2.6 -- boundary containment) -------
+
+
+def test_list_active_with_boundary_excludes_missing_boundary():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    repository.add(_build_monitoring_area(area_code="NO-BOUNDARY", boundary_geojson=None))
+    with_boundary = repository.add(
+        _build_monitoring_area(area_code="WITH-BOUNDARY", boundary_geojson={"type": "Polygon"})
+    )
+
+    result = repository.list_active_with_boundary()
+
+    assert [a.monitoring_area_id for a in result] == [with_boundary.monitoring_area_id]
+
+
+def test_list_active_with_boundary_excludes_inactive_areas():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    repository.add(
+        _build_monitoring_area(
+            area_code="INACTIVE", boundary_geojson={"type": "Polygon"}, is_active=False
+        )
+    )
+    active = repository.add(
+        _build_monitoring_area(
+            area_code="ACTIVE", boundary_geojson={"type": "Polygon"}, is_active=True
+        )
+    )
+
+    result = repository.list_active_with_boundary()
+
+    assert [a.monitoring_area_id for a in result] == [active.monitoring_area_id]
+
+
+def test_list_active_with_boundary_returns_deterministic_primary_key_order():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    third = repository.add(_build_monitoring_area(area_code="C", boundary_geojson={"type": "Polygon"}))
+    first = repository.add(_build_monitoring_area(area_code="A", boundary_geojson={"type": "Polygon"}))
+    second = repository.add(_build_monitoring_area(area_code="B", boundary_geojson={"type": "Polygon"}))
+
+    result = repository.list_active_with_boundary()
+
+    assert [a.monitoring_area_id for a in result] == sorted(
+        [first.monitoring_area_id, second.monitoring_area_id, third.monitoring_area_id]
+    )
+
+
+def test_list_active_with_boundary_returns_empty_when_no_area_qualifies():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    repository.add(_build_monitoring_area(boundary_geojson=None))
+
+    assert repository.list_active_with_boundary() == []
+
+
+def test_list_active_with_boundary_never_commits_or_rolls_back():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    repository.add(_build_monitoring_area(boundary_geojson={"type": "Polygon"}))
+
+    repository.list_active_with_boundary()
 
     assert session_store.commit_count == 0
     assert session_store.rollback_count == 0

@@ -39,6 +39,12 @@ AUDIT_ACTION_MONITORING_AREA_CREATED = "monitoring_area.created"
 AUDIT_ACTION_MONITORING_AREA_UPDATED = "monitoring_area.updated"
 AUDIT_ACTION_MONITORING_AREA_DEACTIVATED = "monitoring_area.deactivated"
 
+# Phase 2.6 -- District Boundary Import and Polygon Containment. A
+# trusted CLI-only import (scripts/import_district_boundary.py); there
+# is no HTTP endpoint for this action (Phase 2.5's JSON API still
+# cannot write boundary fields -- see app/schemas/monitoring_area.py).
+AUDIT_ACTION_MONITORING_AREA_BOUNDARY_IMPORTED = "monitoring_area.boundary.imported"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
@@ -54,6 +60,7 @@ RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
 # instead of leaving the columns empty or making them nullable.
 CLI_HTTP_METHOD = "CLI"
 CLI_ROUTE = "scripts/create_admin.py"
+CLI_ROUTE_BOUNDARY_IMPORT = "scripts/import_district_boundary.py"
 
 
 # ---- safe request context ---------------------------------------------------

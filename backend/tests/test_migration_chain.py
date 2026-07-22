@@ -28,26 +28,27 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_four_migration_files_exist():
+def test_exactly_five_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
         "0002_hotspot_foundation.py",
         "0003_auth_foundation.py",
         "0004_audit_logging.py",
+        "0005_expand_boundary_version.py",
     ]
 
 
-def test_chain_has_exactly_four_revisions():
+def test_chain_has_exactly_five_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 4
+    assert len(revisions) == 5
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0004_audit_logging"]
+    assert heads == ["0005_expand_boundary_version"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -80,13 +81,20 @@ def test_revision_0004_points_to_revision_0003():
     assert revision.down_revision == "0003_auth_foundation"
 
 
+def test_revision_0005_points_to_revision_0004():
+    script = _script_directory()
+    revision = script.get_revision("0005_expand_boundary_version")
+    assert revision.down_revision == "0004_audit_logging"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all four revisions in order.
+    # Walking from the head must reach all five revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0005_expand_boundary_version",
         "0004_audit_logging",
         "0003_auth_foundation",
         "0002_hotspot_foundation",
@@ -121,11 +129,16 @@ def test_no_table_is_created_twice_across_the_chain():
         assert phase3_source.count(create_call) == 1
         assert create_call not in phase4_source
 
+    phase5_source = _read("0005_expand_boundary_version.py")
+
     create_call = 'op.create_table(\n        "audit_log"'
     assert create_call not in phase1_source
     assert create_call not in phase2_source
     assert create_call not in phase3_source
     assert phase4_source.count(create_call) == 1
+    assert create_call not in phase5_source
+
+    assert "op.create_table(" not in phase5_source
 
 
 def test_phase3_migration_does_not_create_audit_log():

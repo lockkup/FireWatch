@@ -1208,10 +1208,32 @@ data/boundaries/chaloem_phra_kiat_nan.geojson
 นำเข้า:
 
 ```bash
-python scripts/import_district_boundary.py
+python scripts/import_district_boundary.py \
+    --monitoring-area-id 1 \
+    --geojson data/boundaries/chaloem_phra_kiat_nan.geojson \
+    --source chaloem_phra_kiat_nan_district_boundary_v1 \
+    --source-crs EPSG:4326
 ```
 
 ระบบต้องตรวจสอบว่า GeoJSON มี Coordinate Reference System ที่รองรับ และพิกัดอยู่ในรูปแบบ Longitude, Latitude
+
+**ข้อกำหนด (Phase 2.6 -- District Boundary Import and Polygon Containment):**
+
+- `--source-crs` ต้องเป็น `EPSG:4326` เท่านั้น -- ไม่มีการแปลงพิกัดในเฟสนี้
+- รับเฉพาะ Polygon, MultiPolygon, Feature ที่ครอบ Polygon/MultiPolygon หนึ่งรูป หรือ
+  FeatureCollection ที่มี Feature ขอบเขตที่ใช้ได้เพียงหนึ่งรายการ
+- Geometry ที่ไม่ถูกต้อง (self-intersecting, พิกัด NaN/Infinity, ลองจิจูด/ละติจูดนอกช่วง,
+  CRS ที่ไม่ใช่ EPSG:4326) จะถูกปฏิเสธเสมอ -- ระบบจะไม่พยายามซ่อมแซม geometry ให้อัตโนมัติ
+- ไฟล์ GeoJSON ต้องอยู่ภายใน `data/boundaries` เท่านั้น (ไม่รับ path traversal หรือ symlink
+  ที่ชี้ออกนอกโฟลเดอร์นี้), เป็นไฟล์ `.geojson`/`.json`, ขนาดไม่เกินขีดจำกัดที่กำหนด
+- เมื่อนำเข้าสำเร็จ ระบบจะเก็บ `boundary_geojson` (canonical GeoJSON), `boundary_source`,
+  และ `boundary_version` (SHA-256 hex digest 64 ตัวอักษรของ geometry ที่ผ่านการทำ canonicalize)
+  ลงใน `monitoring_area` แถวที่ระบุ พร้อมบันทึก audit row
+  `monitoring_area.boundary.imported` ในธุรกรรมเดียวกัน
+- การตรวจสอบจุดอยู่ในขอบเขต (point-in-polygon) ใช้ `geometry.covers(Point(longitude, latitude))`
+  ผ่าน Shapely/GEOS เท่านั้น -- ไม่ใช้ MySQL Spatial column หรือ `ST_Contains`/`ST_Within`
+- ฟีเจอร์นี้เป็นเครื่องมือ CLI สำหรับผู้ดูแลระบบเท่านั้น -- API จัดการพื้นที่ตรวจสอบ (Phase 2.5)
+  ยังไม่รองรับการเขียนข้อมูลขอบเขตผ่าน HTTP
 
 ---
 

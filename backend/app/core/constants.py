@@ -20,9 +20,12 @@ MONITORING_AREA_DISTRICT_NAME_MAX_LENGTH = 100
 MONITORING_AREA_BUFFER_METER_MIN = 0
 
 # Column length limits for monitoring_area boundary provenance fields
-# (Phase 2.1 real satellite hotspot data foundation).
+# (Phase 2.1 real satellite hotspot data foundation). boundary_version
+# holds a lowercase SHA-256 hex digest (Phase 2.6) -- 64 characters,
+# matching DEDUP_FINGERPRINT_LENGTH/SESSION_TOKEN_HASH_LENGTH below.
+# Widened from 50 to 64 by migration 0005_expand_boundary_version.
 MONITORING_AREA_BOUNDARY_SOURCE_MAX_LENGTH = 150
-MONITORING_AREA_BOUNDARY_VERSION_MAX_LENGTH = 50
+MONITORING_AREA_BOUNDARY_VERSION_MAX_LENGTH = 64
 
 # Column length limits for hotspot_ingestion_run, provider_sync_status, and
 # satellite_hotspot (Phase 2.1 real satellite hotspot data foundation).
