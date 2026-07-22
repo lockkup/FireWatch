@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from app.core.config import Settings
 from app.integrations.firms.client import SUPPORTED_FIRMS_SOURCES, parse_firms_sources
 
@@ -61,3 +64,26 @@ def test_firms_map_key_is_never_the_default_settings_repr_leak():
     # the empty string, not some placeholder that looks like a real key.
     settings = Settings()
     assert settings.FIRMS_MAP_KEY == ""
+
+
+# ---- HOTSPOT_FETCH_INTERVAL_MINUTES (Phase 2.8A) ---------------------------
+
+
+def test_hotspot_fetch_interval_minutes_has_a_positive_default():
+    settings = Settings()
+    assert settings.HOTSPOT_FETCH_INTERVAL_MINUTES == 30
+
+
+def test_hotspot_fetch_interval_minutes_is_configurable():
+    settings = Settings(HOTSPOT_FETCH_INTERVAL_MINUTES=15)
+    assert settings.HOTSPOT_FETCH_INTERVAL_MINUTES == 15
+
+
+def test_hotspot_fetch_interval_minutes_rejects_zero():
+    with pytest.raises(ValidationError):
+        Settings(HOTSPOT_FETCH_INTERVAL_MINUTES=0)
+
+
+def test_hotspot_fetch_interval_minutes_rejects_negative():
+    with pytest.raises(ValidationError):
+        Settings(HOTSPOT_FETCH_INTERVAL_MINUTES=-5)

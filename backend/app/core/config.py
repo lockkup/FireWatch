@@ -40,6 +40,19 @@ class Settings(BaseSettings):
     FIRMS_DAY_RANGE: int = 1
     FIRMS_TIMEOUT_SECONDS: float = 10.0
 
+    # Automated ingestion scheduler (Phase 2.8A). Minutes between
+    # long-running-loop cycles in app/workers/worker_runner.py -- no
+    # bearing on FIRMS_DAY_RANGE (the lookback window per request) or
+    # FIRMS_TIMEOUT_SECONDS (per-HTTP-request timeout), both unchanged.
+    HOTSPOT_FETCH_INTERVAL_MINUTES: int = 30
+
+    @field_validator("HOTSPOT_FETCH_INTERVAL_MINUTES")
+    @classmethod
+    def _validate_hotspot_fetch_interval_minutes(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("HOTSPOT_FETCH_INTERVAL_MINUTES must be positive")
+        return value
+
     # Authentication foundation (Phase 2.4a). No JWT signing key and no
     # session-signing secret here -- the session/CSRF tokens are opaque
     # random values, verified only by looking up their SHA-256 hash in the

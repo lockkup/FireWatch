@@ -48,6 +48,16 @@ INGESTION_TRIGGER_TYPES: tuple[str, ...] = ("scheduled", "manual")
 INGESTION_RUN_STATUSES: tuple[str, ...] = ("running", "success", "partial_failure", "failed")
 PROVIDER_SYNC_STATUSES: tuple[str, ...] = ("never_run", "success", "partial_failure", "failed")
 
+# Stale-claim recovery threshold (Phase 2.8A -- Automated FIRMS Ingestion
+# Orchestration). A second worker may recover an abandoned
+# provider_sync_status.is_running=True claim only once its updated_at
+# heartbeat is older than max(interval * MULTIPLIER, MINIMUM_MINUTES) --
+# see app/repositories/provider_sync_status_repository.py. Single-MySQL
+# -instance pilot assumption only; this is ordinary row-level locking
+# during one guarded UPDATE, never a distributed lock.
+PROVIDER_SYNC_STALE_THRESHOLD_MULTIPLIER = 3
+PROVIDER_SYNC_STALE_THRESHOLD_MINIMUM_MINUTES = 60
+
 # Allowed day/night indicator values for satellite_hotspot, shared by the
 # CHECK constraint and the Pydantic response schema (Phase 2.1 correction).
 SATELLITE_HOTSPOT_DAY_NIGHT_VALUES: tuple[str, ...] = ("D", "N")
