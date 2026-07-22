@@ -6,11 +6,16 @@ from app.core.constants import APP_USER_ROLES
 from app.core.database import get_db
 from app.core.security import (
     GENERIC_AUTH_FAILURE_MESSAGE,
+    GENERIC_CSRF_FAILURE_MESSAGE,
     GENERIC_ROLE_FAILURE_MESSAGE,
     AuthenticationError,
     AuthPersistenceError,
+    CsrfValidationError,
+    hash_token,
+    validate_csrf,
 )
 from app.models.user import AppUser
+from app.repositories.session_repository import SessionRepository
 from app.services.audit_service import (
     AUDIT_ACTION_AUTHORIZATION_DENIED,
     AUDIT_RESULT_FAILURE,
@@ -183,3 +188,59 @@ def require_role(*allowed_roles: str):
         )
 
     return _require_role
+
+
+# ---- CSRF enforcement for state-changing requests (Phase 2.7B) -------------
+#
+# Phase 2.4a's double-submit CSRF cookie/header pair (set at login,
+# validated today only by POST /api/auth/logout) is generalized here
+# into a reusable dependency for any other mutating endpoint --
+# monitoring_zones.py's POST/PUT/DELETE routes are the first callers.
+# Deliberately NOT applied to GET endpoints or to Phase 2.5's existing
+# monitoring-area/area-type mutation endpoints -- retrofitting those is
+# out of scope for this phase and would change already-shipped API
+# behavior.
+
+_CSRF_HEADER_NAME = "x-csrf-token"
+
+
+def _csrf_error() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=GENERIC_CSRF_FAILURE_MESSAGE)
+
+
+def require_csrf(
+    request: Request,
+    user: AppUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AppUser:
+    """Validates the double-submit CSRF cookie/header pair for the
+    current session. Depends on get_current_user first, so a missing or
+    invalid session always produces 401 before any CSRF check runs.
+    Looks the session up independently (by the same session cookie
+    get_current_user already validated) purely to reach its
+    csrf_token_hash -- AuthService.get_current_user() intentionally
+    returns only the AppUser, not the UserSession, so there is no
+    existing accessor for this value to reuse instead."""
+    raw_session_token = request.cookies.get(settings.AUTH_SESSION_COOKIE_NAME)
+    session = None
+    if raw_session_token:
+        session = SessionRepository(db).find_valid_session_by_token_hash(
+            hash_token(raw_session_token)
+        )
+    if session is None:
+        # Extremely unlikely given get_current_user() above already
+        # required a valid session -- defensive only (e.g. a session
+        # revoked in the instant between the two lookups).
+        raise generic_auth_error()
+
+    try:
+        validate_csrf(
+            cookie_value=request.cookies.get(settings.AUTH_CSRF_COOKIE_NAME),
+            header_value=request.headers.get(_CSRF_HEADER_NAME),
+            expected_hash=session.csrf_token_hash,
+        )
+    except CsrfValidationError as exc:
+        raise _csrf_error() from exc
+
+    return user

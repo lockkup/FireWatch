@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import extract_audit_context, require_role
+from app.api.deps import extract_audit_context, require_csrf, require_role
 from app.core.database import get_db
 from app.models.user import AppUser
 from app.schemas.monitoring_area import (
@@ -74,6 +74,7 @@ def create_monitoring_area(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> MonitoringAreaResponse:
     service = MonitoringAreaService(db)
     try:
@@ -96,6 +97,7 @@ def update_monitoring_area(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> MonitoringAreaResponse:
     service = MonitoringAreaService(db)
     try:
@@ -120,6 +122,7 @@ def deactivate_monitoring_area(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> Response:
     service = MonitoringAreaService(db)
     try:

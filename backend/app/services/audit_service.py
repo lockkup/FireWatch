@@ -45,6 +45,14 @@ AUDIT_ACTION_MONITORING_AREA_DEACTIVATED = "monitoring_area.deactivated"
 # cannot write boundary fields -- see app/schemas/monitoring_area.py).
 AUDIT_ACTION_MONITORING_AREA_BOUNDARY_IMPORTED = "monitoring_area.boundary.imported"
 
+# Phase 2.7B -- Monitoring Zone Management API. Only mutations are
+# audited; successful GET reads are never audited (see
+# app/api/endpoints/monitoring_zones.py), matching the Phase 2.5
+# convention exactly.
+AUDIT_ACTION_MONITORING_ZONE_CREATED = "monitoring_zone.created"
+AUDIT_ACTION_MONITORING_ZONE_UPDATED = "monitoring_zone.updated"
+AUDIT_ACTION_MONITORING_ZONE_DEACTIVATED = "monitoring_zone.deactivated"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
@@ -53,6 +61,7 @@ RESOURCE_TYPE_USER_SESSION = "user_session"
 RESOURCE_TYPE_ROUTE = "route"
 RESOURCE_TYPE_AREA_TYPE = "area_type"
 RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
+RESOURCE_TYPE_MONITORING_ZONE = "monitoring_zone"
 
 # A CLI script invocation (scripts/create_admin.py) has no HTTP
 # method/route of its own -- audit_log.http_method/route are NOT NULL, so

@@ -8,16 +8,21 @@ from app.repositories.monitoring_zone_repository import MonitoringZoneRepository
 
 def _criterion_matches(zone, criterion) -> bool:
     """Evaluates one `.where(...)` clause element from a compiled Select
-    against a single in-memory MonitoringZone -- only the two operator
+    against a single in-memory MonitoringZone -- only the operator
     shapes MonitoringZoneRepository actually emits (`==` and
-    `.is_(True)`) are supported, which is all this fake ever needs."""
-    from sqlalchemy.sql.elements import True_
+    `.is_(True)`/`.is_(False)`) are supported, which is all this fake
+    ever needs."""
+    from sqlalchemy.sql.elements import False_, True_
 
     column_key = criterion.left.key
     value = getattr(zone, column_key)
     operator_name = criterion.operator.__name__
     if operator_name == "is_":
-        return value is True if isinstance(criterion.right, True_) else value is None
+        if isinstance(criterion.right, True_):
+            return value is True
+        if isinstance(criterion.right, False_):
+            return value is False
+        return value is None
     if operator_name == "eq":
         return value == criterion.right.value
     raise NotImplementedError(f"FakeSession does not support operator {operator_name!r}")
@@ -142,6 +147,74 @@ def test_list_respects_skip_and_limit():
 
     assert len(page) == 2
     assert [z.zone_id for z in page] == [3, 4]
+
+
+def test_list_filters_by_monitoring_area_id():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    repository.add(_build_zone(monitoring_area_id=2))
+    matching = repository.add(_build_zone(monitoring_area_id=1))
+
+    result = repository.list(monitoring_area_id=1)
+
+    assert [z.zone_id for z in result] == [matching.zone_id]
+
+
+def test_list_filters_by_area_type_id():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    repository.add(_build_zone(area_type_id=2))
+    matching = repository.add(_build_zone(area_type_id=1))
+
+    result = repository.list(area_type_id=1)
+
+    assert [z.zone_id for z in result] == [matching.zone_id]
+
+
+def test_list_filters_active_only():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    repository.add(_build_zone(is_active=False))
+    active = repository.add(_build_zone(is_active=True))
+
+    result = repository.list(is_active=True)
+
+    assert [z.zone_id for z in result] == [active.zone_id]
+
+
+def test_list_filters_inactive_only():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    inactive = repository.add(_build_zone(is_active=False))
+    repository.add(_build_zone(is_active=True))
+
+    result = repository.list(is_active=False)
+
+    assert [z.zone_id for z in result] == [inactive.zone_id]
+
+
+def test_list_combines_multiple_filters():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    repository.add(_build_zone(monitoring_area_id=1, area_type_id=1, is_active=False))
+    matching = repository.add(_build_zone(monitoring_area_id=1, area_type_id=1, is_active=True))
+    repository.add(_build_zone(monitoring_area_id=1, area_type_id=2, is_active=True))
+    repository.add(_build_zone(monitoring_area_id=2, area_type_id=1, is_active=True))
+
+    result = repository.list(monitoring_area_id=1, area_type_id=1, is_active=True)
+
+    assert [z.zone_id for z in result] == [matching.zone_id]
+
+
+def test_list_without_filters_returns_everything():
+    session_store = FakeSession()
+    repository = MonitoringZoneRepository(session_store)
+    repository.add(_build_zone(is_active=True))
+    repository.add(_build_zone(is_active=False))
+
+    result = repository.list()
+
+    assert len(result) == 2
 
 
 def test_list_active_for_monitoring_area_excludes_other_areas():

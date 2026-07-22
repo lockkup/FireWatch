@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import hash_password, hash_token, now_naive_utc
 from app.main import app
@@ -182,6 +183,15 @@ def _login(client: TestClient, username: str = "officer.somchai") -> None:
     assert response.status_code == 200
 
 
+def _csrf_headers(client: TestClient) -> dict:
+    """Reads the real CSRF cookie set by login and echoes it as the
+    matching X-CSRF-Token header -- the double-submit pattern
+    require_csrf validates (Phase 2.7B security correction)."""
+    settings = get_settings()
+    csrf_cookie_value = client.cookies.get(settings.AUTH_CSRF_COOKIE_NAME)
+    return {"x-csrf-token": csrf_cookie_value} if csrf_cookie_value else {}
+
+
 _CREATE_PAYLOAD = {
     "area_code": "AREA-001",
     "area_name": "Khun Nan",
@@ -240,7 +250,9 @@ def test_admin_override_still_works_for_write_endpoints(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 201
 
@@ -250,7 +262,9 @@ def test_role_cannot_be_spoofed_by_request_body(client, fake_db):
     _login(client)
 
     response = client.post(
-        "/api/monitoring-areas", json={**_CREATE_PAYLOAD, "role": "admin"}
+        "/api/monitoring-areas",
+        json={**_CREATE_PAYLOAD, "role": "admin"},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 403
@@ -313,7 +327,9 @@ def test_create_returns_201_and_the_created_row(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 201
     assert response.json()["area_code"] == "AREA-001"
@@ -326,6 +342,7 @@ def test_create_rejects_boundary_geojson_with_422(client, fake_db):
     response = client.post(
         "/api/monitoring-areas",
         json={**_CREATE_PAYLOAD, "boundary_geojson": {"type": "Polygon", "coordinates": []}},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 422
@@ -336,7 +353,9 @@ def test_create_duplicate_area_code_returns_409(client, fake_db):
     _seed_monitoring_area(fake_db, area_code="AREA-001")
     _login(client)
 
-    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 409
 
@@ -346,7 +365,7 @@ def test_create_writes_exactly_one_audit_row(client, fake_db):
     _login(client)
     audit_count_after_login = len(fake_db._audit_logs)
 
-    client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+    client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client))
 
     assert len(fake_db._audit_logs) == audit_count_after_login + 1
     created_audit = next(
@@ -375,7 +394,9 @@ def test_update_returns_200_and_applies_changes(client, fake_db):
     _login(client)
 
     response = client.put(
-        f"/api/monitoring-areas/{seeded.monitoring_area_id}", json={"buffer_meter": 999}
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}",
+        json={"buffer_meter": 999},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 200
@@ -390,6 +411,7 @@ def test_update_rejects_boundary_geojson_with_422(client, fake_db):
     response = client.put(
         f"/api/monitoring-areas/{seeded.monitoring_area_id}",
         json={"boundary_geojson": {"type": "Polygon", "coordinates": []}},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 422
@@ -399,7 +421,9 @@ def test_update_missing_monitoring_area_returns_404(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.put("/api/monitoring-areas/999", json={"buffer_meter": 1})
+    response = client.put(
+        "/api/monitoring-areas/999", json={"buffer_meter": 1}, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 404
 
@@ -409,7 +433,11 @@ def test_update_empty_payload_returns_422(client, fake_db):
     seeded = _seed_monitoring_area(fake_db)
     _login(client)
 
-    response = client.put(f"/api/monitoring-areas/{seeded.monitoring_area_id}", json={})
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}",
+        json={},
+        headers=_csrf_headers(client),
+    )
 
     assert response.status_code == 422
 
@@ -422,7 +450,9 @@ def test_deactivate_returns_204(client, fake_db):
     seeded = _seed_monitoring_area(fake_db, is_active=True)
     _login(client)
 
-    response = client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}")
+    response = client.delete(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}", headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 204
     assert response.content == b""
@@ -433,7 +463,7 @@ def test_deactivate_does_not_hard_delete(client, fake_db):
     seeded = _seed_monitoring_area(fake_db, is_active=True)
     _login(client)
 
-    client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}")
+    client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}", headers=_csrf_headers(client))
 
     assert seeded.monitoring_area_id in fake_db._monitoring_areas
     assert fake_db._monitoring_areas[seeded.monitoring_area_id].is_active is False
@@ -443,7 +473,7 @@ def test_deactivate_missing_monitoring_area_returns_404(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.delete("/api/monitoring-areas/999")
+    response = client.delete("/api/monitoring-areas/999", headers=_csrf_headers(client))
 
     assert response.status_code == 404
 
@@ -453,11 +483,152 @@ def test_repeated_deactivate_is_deterministic(client, fake_db):
     seeded = _seed_monitoring_area(fake_db, is_active=True)
     _login(client)
 
-    first = client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}")
-    second = client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}")
+    first = client.delete(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}", headers=_csrf_headers(client)
+    )
+    second = client.delete(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}", headers=_csrf_headers(client)
+    )
 
     assert first.status_code == 204
     assert second.status_code == 204
+
+
+# ---- CSRF protection (Phase 2.7B security correction) -----------------------
+#
+# Phase 2.5 originally shipped with no CSRF enforcement on its mutation
+# endpoints -- every test above that expects a mutation to succeed now
+# explicitly attaches a matching CSRF cookie/header via _csrf_headers().
+# The tests below exercise the require_csrf dependency itself (reused
+# unmodified from app/api/deps.py, the same dependency already applied
+# to monitoring-zone endpoints).
+
+
+def test_create_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)  # no CSRF header
+
+    assert response.status_code == 403
+
+
+def test_update_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}", json={"buffer_meter": 1}
+    )
+
+    assert response.status_code == 403
+
+
+def test_deactivate_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.delete(f"/api/monitoring-areas/{seeded.monitoring_area_id}")
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_csrf_cookie_without_matching_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+    # The CSRF cookie is present (set at login) but no header is ever sent.
+
+    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_csrf_header_without_matching_cookie(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+    settings = get_settings()
+    client.cookies.delete(settings.AUTH_CSRF_COOKIE_NAME)
+
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers={"x-csrf-token": "some-token-value"}
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_mismatched_csrf_cookie_and_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers={"x-csrf-token": "mismatched-token"}
+    )
+
+    assert response.status_code == 403
+
+
+def test_csrf_failure_never_exposes_the_expected_token_or_reason(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers={"x-csrf-token": "mismatched-token"}
+    )
+
+    body = response.text
+    assert "mismatched-token" not in body
+    csrf_cookie_value = client.cookies.get(get_settings().AUTH_CSRF_COOKIE_NAME)
+    assert csrf_cookie_value not in body
+
+
+def test_create_admin_with_valid_csrf_succeeds(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client)
+    )
+
+    assert response.status_code == 201
+
+
+def test_create_non_admin_rejected_even_with_valid_csrf(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+
+    response = client.post(
+        "/api/monitoring-areas", json=_CREATE_PAYLOAD, headers=_csrf_headers(client)
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_rejected_when_unauthenticated(client, fake_db):
+    response = client.post("/api/monitoring-areas", json=_CREATE_PAYLOAD)
+
+    assert response.status_code == 401
+
+
+def test_list_does_not_require_csrf(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.get("/api/monitoring-areas")  # no CSRF header
+
+    assert response.status_code == 200
+
+
+def test_get_does_not_require_csrf(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.get(f"/api/monitoring-areas/{seeded.monitoring_area_id}")  # no CSRF header
+
+    assert response.status_code == 200
 
 
 # ---- regression: existing behavior unaffected --------------------------------

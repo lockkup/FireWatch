@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import hash_password, hash_token, now_naive_utc
 from app.main import app
@@ -182,6 +183,15 @@ def _login(client: TestClient, username: str = "officer.somchai") -> None:
     assert response.status_code == 200
 
 
+def _csrf_headers(client: TestClient) -> dict:
+    """Reads the real CSRF cookie set by login and echoes it as the
+    matching X-CSRF-Token header -- the double-submit pattern
+    require_csrf validates (Phase 2.7B security correction)."""
+    settings = get_settings()
+    csrf_cookie_value = client.cookies.get(settings.AUTH_CSRF_COOKIE_NAME)
+    return {"x-csrf-token": csrf_cookie_value} if csrf_cookie_value else {}
+
+
 # ---- authentication / authorization -----------------------------------------
 
 
@@ -327,7 +337,9 @@ def test_create_returns_201_and_the_created_row(client, fake_db):
     _login(client)
 
     response = client.post(
-        "/api/area-types", json={"type_code": "forest", "type_name": "Forest area"}
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 201
@@ -338,7 +350,9 @@ def test_create_rejects_invalid_payload_with_422(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.post("/api/area-types", json={"type_code": "forest"})
+    response = client.post(
+        "/api/area-types", json={"type_code": "forest"}, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 422
 
@@ -349,7 +363,9 @@ def test_create_duplicate_type_code_returns_409(client, fake_db):
     _login(client)
 
     response = client.post(
-        "/api/area-types", json={"type_code": "forest", "type_name": "Another forest"}
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Another forest"},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 409
@@ -360,7 +376,11 @@ def test_create_writes_exactly_one_audit_row(client, fake_db):
     _login(client)
     audit_count_after_login = len(fake_db._audit_logs)
 
-    client.post("/api/area-types", json={"type_code": "forest", "type_name": "Forest area"})
+    client.post(
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers=_csrf_headers(client),
+    )
 
     assert len(fake_db._audit_logs) == audit_count_after_login + 1
     created_audit = next(
@@ -389,7 +409,9 @@ def test_update_returns_200_and_applies_changes(client, fake_db):
     _login(client)
 
     response = client.put(
-        f"/api/area-types/{seeded.area_type_id}", json={"type_name": "Renamed forest"}
+        f"/api/area-types/{seeded.area_type_id}",
+        json={"type_name": "Renamed forest"},
+        headers=_csrf_headers(client),
     )
 
     assert response.status_code == 200
@@ -400,7 +422,9 @@ def test_update_missing_area_type_returns_404(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.put("/api/area-types/999", json={"type_name": "x"})
+    response = client.put(
+        "/api/area-types/999", json={"type_name": "x"}, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 404
 
@@ -410,7 +434,9 @@ def test_update_empty_payload_returns_422(client, fake_db):
     seeded = _seed_area_type(fake_db)
     _login(client)
 
-    response = client.put(f"/api/area-types/{seeded.area_type_id}", json={})
+    response = client.put(
+        f"/api/area-types/{seeded.area_type_id}", json={}, headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 422
 
@@ -423,7 +449,9 @@ def test_deactivate_returns_204(client, fake_db):
     seeded = _seed_area_type(fake_db, is_active=True)
     _login(client)
 
-    response = client.delete(f"/api/area-types/{seeded.area_type_id}")
+    response = client.delete(
+        f"/api/area-types/{seeded.area_type_id}", headers=_csrf_headers(client)
+    )
 
     assert response.status_code == 204
     assert response.content == b""
@@ -434,7 +462,7 @@ def test_deactivate_does_not_hard_delete(client, fake_db):
     seeded = _seed_area_type(fake_db, is_active=True)
     _login(client)
 
-    client.delete(f"/api/area-types/{seeded.area_type_id}")
+    client.delete(f"/api/area-types/{seeded.area_type_id}", headers=_csrf_headers(client))
 
     assert seeded.area_type_id in fake_db._area_types
     assert fake_db._area_types[seeded.area_type_id].is_active is False
@@ -444,9 +472,144 @@ def test_deactivate_missing_area_type_returns_404(client, fake_db):
     _seed_user(fake_db, role="admin")
     _login(client)
 
-    response = client.delete("/api/area-types/999")
+    response = client.delete("/api/area-types/999", headers=_csrf_headers(client))
 
     assert response.status_code == 404
+
+
+# ---- CSRF protection (Phase 2.7B security correction) -----------------------
+#
+# Phase 2.5 originally shipped with no CSRF enforcement on its mutation
+# endpoints -- every test above that expects a mutation to succeed now
+# explicitly attaches a matching CSRF cookie/header via _csrf_headers().
+# The tests below exercise the require_csrf dependency itself (reused
+# unmodified from app/api/deps.py, the same dependency already applied
+# to monitoring-zone endpoints).
+
+
+def test_create_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/area-types", json={"type_code": "forest", "type_name": "Forest area"}
+    )  # no CSRF header
+
+    assert response.status_code == 403
+
+
+def test_update_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_area_type(fake_db)
+    _login(client)
+
+    response = client.put(f"/api/area-types/{seeded.area_type_id}", json={"type_name": "x"})
+
+    assert response.status_code == 403
+
+
+def test_deactivate_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_area_type(fake_db)
+    _login(client)
+
+    response = client.delete(f"/api/area-types/{seeded.area_type_id}")
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_csrf_cookie_without_matching_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+    # The CSRF cookie is present (set at login) but no header is ever sent.
+
+    response = client.post(
+        "/api/area-types", json={"type_code": "forest", "type_name": "Forest area"}
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_csrf_header_without_matching_cookie(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+    settings = get_settings()
+    client.cookies.delete(settings.AUTH_CSRF_COOKIE_NAME)
+
+    response = client.post(
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers={"x-csrf-token": "some-token-value"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_rejects_mismatched_csrf_cookie_and_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers={"x-csrf-token": "mismatched-token"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_admin_with_valid_csrf_succeeds(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.post(
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+
+
+def test_create_non_admin_rejected_even_with_valid_csrf(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    _login(client)
+
+    response = client.post(
+        "/api/area-types",
+        json={"type_code": "forest", "type_name": "Forest area"},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 403
+
+
+def test_create_rejected_when_unauthenticated(client, fake_db):
+    response = client.post(
+        "/api/area-types", json={"type_code": "forest", "type_name": "Forest area"}
+    )
+
+    assert response.status_code == 401
+
+
+def test_list_does_not_require_csrf(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _seed_area_type(fake_db)
+    _login(client)
+
+    response = client.get("/api/area-types")  # no CSRF header
+
+    assert response.status_code == 200
+
+
+def test_get_does_not_require_csrf(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_area_type(fake_db)
+    _login(client)
+
+    response = client.get(f"/api/area-types/{seeded.area_type_id}")  # no CSRF header
+
+    assert response.status_code == 200
 
 
 # ---- regression: existing behavior unaffected --------------------------------

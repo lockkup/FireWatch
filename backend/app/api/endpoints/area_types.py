@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import extract_audit_context, require_role
+from app.api.deps import extract_audit_context, require_csrf, require_role
 from app.core.database import get_db
 from app.models.user import AppUser
 from app.schemas.area_type import AreaTypeCreate, AreaTypeResponse, AreaTypeUpdate
@@ -69,6 +69,7 @@ def create_area_type(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> AreaTypeResponse:
     service = AreaTypeService(db)
     try:
@@ -91,6 +92,7 @@ def update_area_type(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> AreaTypeResponse:
     service = AreaTypeService(db)
     try:
@@ -115,6 +117,7 @@ def deactivate_area_type(
     request: Request,
     db: Session = Depends(get_db),
     user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
 ) -> Response:
     service = AreaTypeService(db)
     try:

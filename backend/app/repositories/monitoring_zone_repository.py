@@ -42,15 +42,27 @@ class MonitoringZoneRepository:
             )
         )
 
-    def list(self, *, skip: int = 0, limit: int = 100) -> list[MonitoringZone]:
-        return list(
-            self._db.scalars(
-                select(MonitoringZone)
-                .order_by(MonitoringZone.zone_id)
-                .offset(skip)
-                .limit(limit)
-            )
-        )
+    def list(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        monitoring_area_id: int | None = None,
+        area_type_id: int | None = None,
+        is_active: bool | None = None,
+    ) -> list[MonitoringZone]:
+        """General-purpose listing for the management API (Phase 2.7B) --
+        all three filters are optional and additive; omitting all three
+        reproduces the original unfiltered, paginated listing exactly."""
+        stmt = select(MonitoringZone).order_by(MonitoringZone.zone_id)
+        if monitoring_area_id is not None:
+            stmt = stmt.where(MonitoringZone.monitoring_area_id == monitoring_area_id)
+        if area_type_id is not None:
+            stmt = stmt.where(MonitoringZone.area_type_id == area_type_id)
+        if is_active is not None:
+            stmt = stmt.where(MonitoringZone.is_active.is_(is_active))
+        stmt = stmt.offset(skip).limit(limit)
+        return list(self._db.scalars(stmt))
 
     def get_by_id(self, zone_id: int) -> MonitoringZone | None:
         return self._db.scalar(select(MonitoringZone).where(MonitoringZone.zone_id == zone_id))
