@@ -174,16 +174,28 @@ def test_monitoring_area_create_rejects_empty_area_name():
         )
 
 
-def test_monitoring_area_create_accepts_boundary_geojson():
-    schema = MonitoringAreaCreate(
-        area_code="AREA-001",
-        area_name="Khun Nan",
-        province_name="Nan",
-        district_name="Chaloem Phra Kiat",
-        boundary_geojson={"type": "Polygon", "coordinates": [[[100.0, 19.0], [100.1, 19.0], [100.1, 19.1]]]},
-    )
+def test_monitoring_area_create_rejects_boundary_geojson():
+    # Phase 2.5 (Monitoring Area and Area Type Management API) must not
+    # accept polygon-boundary data -- that belongs to Phase 2.6's
+    # boundary-import feature. boundary_geojson remains readable on
+    # MonitoringAreaResponse (see
+    # test_monitoring_area_response_exposes_boundary_geojson below) but
+    # is no longer part of MonitoringAreaCreate.
+    with pytest.raises(ValidationError):
+        MonitoringAreaCreate(
+            area_code="AREA-001",
+            area_name="Khun Nan",
+            province_name="Nan",
+            district_name="Chaloem Phra Kiat",
+            boundary_geojson={"type": "Polygon", "coordinates": [[[100.0, 19.0], [100.1, 19.0], [100.1, 19.1]]]},
+        )
 
-    assert schema.boundary_geojson["type"] == "Polygon"
+
+def test_monitoring_area_update_rejects_boundary_geojson():
+    with pytest.raises(ValidationError):
+        MonitoringAreaUpdate(
+            boundary_geojson={"type": "Polygon", "coordinates": [[[100.0, 19.0], [100.1, 19.0], [100.1, 19.1]]]},
+        )
 
 
 def test_monitoring_area_update_rejects_empty_request():
@@ -225,3 +237,27 @@ def test_monitoring_area_response_reads_from_orm_instance():
 
     assert response.monitoring_area_id == 1
     assert response.area_code == "AREA-001"
+
+
+def test_monitoring_area_response_exposes_boundary_geojson():
+    # boundary_geojson is a pre-existing, already-documented part of the
+    # response contract -- Phase 2.5 only removes it from Create/Update,
+    # never from the response.
+    instance = MonitoringArea(
+        monitoring_area_id=1,
+        area_code="AREA-001",
+        area_name="Khun Nan",
+        province_name="Nan",
+        district_name="Chaloem Phra Kiat",
+        boundary_geojson={"type": "Polygon", "coordinates": [[[100.0, 19.0], [100.1, 19.0], [100.1, 19.1]]]},
+        boundary_source=None,
+        boundary_version=None,
+        buffer_meter=500,
+        is_active=True,
+        created_at=datetime(2026, 1, 1),
+        updated_at=datetime(2026, 1, 1),
+    )
+
+    response = MonitoringAreaResponse.model_validate(instance)
+
+    assert response.boundary_geojson["type"] == "Polygon"

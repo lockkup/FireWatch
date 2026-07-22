@@ -29,12 +29,24 @@ AUDIT_ACTION_LOGOUT_SUCCESS = "auth.logout.success"
 AUDIT_ACTION_AUTHORIZATION_DENIED = "auth.authorization.denied"
 AUDIT_ACTION_BOOTSTRAP_ADMIN_CREATED = "auth.bootstrap_admin.created"
 
+# Phase 2.5 -- Monitoring Area and Area Type Management API. Only
+# mutations are audited; successful GET reads are never audited (see
+# app/api/endpoints/area_types.py and monitoring_areas.py).
+AUDIT_ACTION_AREA_TYPE_CREATED = "area_type.created"
+AUDIT_ACTION_AREA_TYPE_UPDATED = "area_type.updated"
+AUDIT_ACTION_AREA_TYPE_DEACTIVATED = "area_type.deactivated"
+AUDIT_ACTION_MONITORING_AREA_CREATED = "monitoring_area.created"
+AUDIT_ACTION_MONITORING_AREA_UPDATED = "monitoring_area.updated"
+AUDIT_ACTION_MONITORING_AREA_DEACTIVATED = "monitoring_area.deactivated"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
 RESOURCE_TYPE_APP_USER = "app_user"
 RESOURCE_TYPE_USER_SESSION = "user_session"
 RESOURCE_TYPE_ROUTE = "route"
+RESOURCE_TYPE_AREA_TYPE = "area_type"
+RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
 
 # A CLI script invocation (scripts/create_admin.py) has no HTTP
 # method/route of its own -- audit_log.http_method/route are NOT NULL, so
