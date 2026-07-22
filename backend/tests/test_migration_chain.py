@@ -28,7 +28,7 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_five_migration_files_exist():
+def test_exactly_six_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
@@ -36,19 +36,20 @@ def test_exactly_five_migration_files_exist():
         "0003_auth_foundation.py",
         "0004_audit_logging.py",
         "0005_expand_boundary_version.py",
+        "0006_monitoring_zone.py",
     ]
 
 
-def test_chain_has_exactly_five_revisions():
+def test_chain_has_exactly_six_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 5
+    assert len(revisions) == 6
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0005_expand_boundary_version"]
+    assert heads == ["0006_monitoring_zone"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -87,13 +88,20 @@ def test_revision_0005_points_to_revision_0004():
     assert revision.down_revision == "0004_audit_logging"
 
 
+def test_revision_0006_points_to_revision_0005():
+    script = _script_directory()
+    revision = script.get_revision("0006_monitoring_zone")
+    assert revision.down_revision == "0005_expand_boundary_version"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all five revisions in order.
+    # Walking from the head must reach all six revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0006_monitoring_zone",
         "0005_expand_boundary_version",
         "0004_audit_logging",
         "0003_auth_foundation",
@@ -130,6 +138,7 @@ def test_no_table_is_created_twice_across_the_chain():
         assert create_call not in phase4_source
 
     phase5_source = _read("0005_expand_boundary_version.py")
+    phase6_source = _read("0006_monitoring_zone.py")
 
     create_call = 'op.create_table(\n        "audit_log"'
     assert create_call not in phase1_source
@@ -137,8 +146,17 @@ def test_no_table_is_created_twice_across_the_chain():
     assert create_call not in phase3_source
     assert phase4_source.count(create_call) == 1
     assert create_call not in phase5_source
+    assert create_call not in phase6_source
 
     assert "op.create_table(" not in phase5_source
+
+    create_call = 'op.create_table(\n        "monitoring_zone"'
+    assert create_call not in phase1_source
+    assert create_call not in phase2_source
+    assert create_call not in phase3_source
+    assert create_call not in phase4_source
+    assert create_call not in phase5_source
+    assert phase6_source.count(create_call) == 1
 
 
 def test_phase3_migration_does_not_create_audit_log():
@@ -161,6 +179,15 @@ def test_phase4_migration_creates_only_audit_log():
 def test_phase1_migration_creates_only_area_type_and_monitoring_area():
     phase1_source = _read("0001_phase1_foundation.py")
     assert phase1_source.count("op.create_table(") == 2
+
+
+def test_phase6_migration_creates_only_monitoring_zone():
+    phase6_source = _read("0006_monitoring_zone.py")
+    upgrade_start = phase6_source.index("def upgrade() -> None:")
+    downgrade_start = phase6_source.index("def downgrade() -> None:")
+    upgrade_body = phase6_source[upgrade_start:downgrade_start]
+    assert upgrade_body.count("op.create_table(") == 1
+    assert 'op.create_table(\n        "monitoring_zone"' in upgrade_body
 
 
 def test_no_occurrence_of_old_revision_identifier_remains():

@@ -1260,6 +1260,27 @@ python scripts/import_district_boundary.py \
 แจ้งอัตโนมัติเมื่อความเสี่ยงสูง: ใช่
 ```
 
+**ข้อกำหนด (Phase 2.7A -- Monitoring Zone Management and Classification, backend primitives only -- ยังไม่มี HTTP endpoint):**
+
+- รูปแบบที่รองรับในเฟสนี้มีเพียง 3 แบบ: `polygon` (Polygon/MultiPolygon), `circle`
+  (จุดศูนย์กลาง + `radius_meter` มากกว่า 0), และ `line` (LineString/MultiLineString +
+  `buffer_meter` มากกว่า 0) -- รูปแบบ `Point` เดี่ยว ๆ ถูกเลื่อนไปเป็น Phase 2.9 และ
+  จะถูกปฏิเสธหากส่งมาในเฟสนี้
+- พิกัดต้องเป็น EPSG:4326 เท่านั้น ในรูปแบบ Longitude, Latitude เสมอ (เช่นเดียวกับ Phase 2.6)
+- การตรวจสอบจุดอยู่ในเขตใช้ `covers()` เหมือน Phase 2.6 -- ขอบเขตนอกของ Polygon,
+  ขอบวงกลม, และขอบของแนวกันชนเส้นทาง ถือว่าอยู่ภายในเขต
+- ระยะ `radius_meter`/`buffer_meter` แปลงจากเมตรเป็นองศาด้วยวิธี equirectangular
+  แบบท้องถิ่น (local equirectangular approximation) ซึ่งเหมาะสำหรับพื้นที่ระดับอำเภอ
+  เท่านั้น -- ไม่ใช้ไลบรารีแปลงพิกัดเพิ่มเติม (ไม่มี PyProj/GeoPandas/GDAL)
+- แต่ละเขตมีค่า `priority` (ค่าเริ่มต้น 0) -- หากจุดหนึ่งอยู่ในหลายเขตที่ยัง active
+  พร้อมกัน เขตที่มี priority สูงสุดจะชนะ และค่า `risk_score_adjustment` จะไม่ถูกรวมกัน
+  หากมีหลายเขตที่ priority สูงสุดเท่ากัน ระบบจะไม่เลือกเขตใดเขตหนึ่งเองแต่จะรายงาน
+  ข้อผิดพลาดแทน
+- `risk_score_adjustment` เป็นค่าปรับ (ไม่ใช่คะแนนสัมบูรณ์แบบ `area_type`) อยู่ในช่วง
+  -100 ถึง 100 และสามารถเป็นค่าลบได้ (เช่น เขตแนวกันไฟที่ลดความเสี่ยง)
+- ระบบยังไม่คำนวณคะแนนความเสี่ยงสุดท้าย -- ส่งคืนเพียง area_type และ
+  risk_score_adjustment ที่ตั้งค่าไว้เท่านั้น
+
 ---
 
 ## 24. การฝึกโมเดล AI

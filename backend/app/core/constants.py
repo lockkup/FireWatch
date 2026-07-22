@@ -87,3 +87,39 @@ AUDIT_LOG_USER_AGENT_MAX_LENGTH = 255
 
 # Shared by the audit_log CHECK constraint and AuditService.
 AUDIT_LOG_RESULTS: tuple[str, ...] = ("success", "failure")
+
+# Column length limits and allowed values for monitoring_zone (Phase 2.7A
+# -- Monitoring Zone Management and Classification). zone_name is a
+# display label only -- no uniqueness constraint (see
+# app/models/monitoring_zone.py).
+MONITORING_ZONE_NAME_MAX_LENGTH = 150
+MONITORING_ZONE_ALERT_ACTION_MAX_LENGTH = 100
+
+# geometry_type is shared by the SQLAlchemy CHECK constraint and the
+# Pydantic schema, same pattern as INGESTION_TRIGGER_TYPES above. "point"
+# is deferred to Phase 2.9 and must never appear here (see
+# app/services/zone_classification_service.py's UnsupportedZoneTypeError).
+MONITORING_ZONE_GEOMETRY_TYPE_MAX_LENGTH = 20
+MONITORING_ZONE_GEOMETRY_TYPES: tuple[str, ...] = ("polygon", "circle", "line")
+
+# geometry_version holds a lowercase SHA-256 hex digest (Phase 2.7A),
+# matching DEDUP_FINGERPRINT_LENGTH/SESSION_TOKEN_HASH_LENGTH/
+# MONITORING_AREA_BOUNDARY_VERSION_MAX_LENGTH above -- always exactly 64
+# characters, never null (unlike monitoring_area's boundary_version,
+# zone geometry is supplied at creation time, not imported later).
+MONITORING_ZONE_GEOMETRY_VERSION_LENGTH = 64
+
+# center_latitude/center_longitude are required for every zone
+# regardless of geometry_type (the zone's representative point: the
+# circle center, or the canonical geometry's centroid for polygon/line)
+# -- same range convention as satellite_hotspot's latitude/longitude.
+MONITORING_ZONE_LATITUDE_MIN = -90
+MONITORING_ZONE_LATITUDE_MAX = 90
+MONITORING_ZONE_LONGITUDE_MIN = -180
+MONITORING_ZONE_LONGITUDE_MAX = 180
+
+# risk_score_adjustment is a signed delta (unlike area_type's absolute
+# 0-100 default_risk_score) -- a zone may reduce risk (e.g. a cleared
+# firebreak) as well as increase it. Range approved 2026-07-22.
+ZONE_RISK_SCORE_ADJUSTMENT_MIN = -100
+ZONE_RISK_SCORE_ADJUSTMENT_MAX = 100

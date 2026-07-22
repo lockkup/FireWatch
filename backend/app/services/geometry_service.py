@@ -75,6 +75,11 @@ class AmbiguousMonitoringAreaError(ValueError):
 # ---- accepted GeoJSON shapes -------------------------------------------
 
 _USABLE_GEOMETRY_TYPES = ("Polygon", "MultiPolygon")
+# Phase 2.7A -- monitoring_zone 'line' zones (see
+# validate_and_canonicalize_line below). Not accepted by
+# validate_and_canonicalize_boundary(), which keeps its Phase 2.6
+# Polygon/MultiPolygon-only default.
+_LINE_GEOMETRY_TYPES = ("LineString", "MultiLineString")
 
 # Names that unambiguously identify EPSG:4326 / WGS84 longitude-latitude
 # under the legacy (pre-RFC-7946) GeoJSON `crs` member. Compared
@@ -128,18 +133,24 @@ def _validate_crs(geojson: dict[str, Any]) -> None:
         )
 
 
-def _extract_geometry_dict(geojson: dict[str, Any]) -> dict[str, Any]:
+def _extract_geometry_dict(
+    geojson: dict[str, Any], *, allowed_types: tuple[str, ...] = _USABLE_GEOMETRY_TYPES
+) -> dict[str, Any]:
+    """`allowed_types` defaults to Polygon/MultiPolygon (Phase 2.6
+    boundaries) -- every existing caller keeps identical behavior.
+    Phase 2.7A's validate_and_canonicalize_line() passes
+    `_LINE_GEOMETRY_TYPES` instead, reusing this same wrapper/CRS/
+    coordinate-finiteness logic for zone lines."""
     geojson_type = geojson.get("type")
+    allowed_types_label = " or ".join(allowed_types)
 
-    if geojson_type in _USABLE_GEOMETRY_TYPES:
+    if geojson_type in allowed_types:
         return geojson
 
     if geojson_type == "Feature":
         geometry = geojson.get("geometry")
-        if not isinstance(geometry, dict) or geometry.get("type") not in _USABLE_GEOMETRY_TYPES:
-            raise BoundaryGeoJsonError(
-                "Feature must contain a Polygon or MultiPolygon geometry"
-            )
+        if not isinstance(geometry, dict) or geometry.get("type") not in allowed_types:
+            raise BoundaryGeoJsonError(f"Feature must contain a {allowed_types_label} geometry")
         return geometry
 
     if geojson_type == "FeatureCollection":
@@ -152,12 +163,12 @@ def _extract_geometry_dict(geojson: dict[str, Any]) -> dict[str, Any]:
             for feature in features
             if isinstance(feature, dict)
             and isinstance(feature.get("geometry"), dict)
-            and feature["geometry"].get("type") in _USABLE_GEOMETRY_TYPES
+            and feature["geometry"].get("type") in allowed_types
         ]
 
         if not usable_geometries:
             raise BoundaryGeoJsonError(
-                "FeatureCollection contains no usable Polygon/MultiPolygon feature"
+                f"FeatureCollection contains no usable {allowed_types_label} feature"
             )
         if len(usable_geometries) > 1:
             raise BoundaryGeoJsonError(
@@ -166,8 +177,8 @@ def _extract_geometry_dict(geojson: dict[str, Any]) -> dict[str, Any]:
         return usable_geometries[0]
 
     raise BoundaryGeoJsonError(
-        "unsupported or missing GeoJSON type -- expected Polygon, "
-        "MultiPolygon, Feature, or FeatureCollection"
+        f"unsupported or missing GeoJSON type -- expected {', '.join(allowed_types)}, "
+        "Feature, or FeatureCollection"
     )
 
 
@@ -216,16 +227,18 @@ def _validate_finite_coordinates(geometry_dict: dict[str, Any]) -> None:
         raise BoundaryGeometryError("boundary geometry has no usable coordinates")
 
 
-def _validate_geometry(geometry: BaseGeometry) -> None:
-    if geometry.geom_type not in _USABLE_GEOMETRY_TYPES:
-        raise BoundaryGeometryError("boundary geometry must be Polygon or MultiPolygon")
+def _validate_geometry(
+    geometry: BaseGeometry, *, allowed_types: tuple[str, ...] = _USABLE_GEOMETRY_TYPES
+) -> None:
+    if geometry.geom_type not in allowed_types:
+        raise BoundaryGeometryError(f"geometry must be {' or '.join(allowed_types)}")
     if geometry.is_empty:
-        raise BoundaryGeometryError("boundary geometry is empty")
+        raise BoundaryGeometryError("geometry is empty")
     if not geometry.is_valid:
         # Deliberately not repaired with make_valid()/buffer(0) -- invalid
-        # authoritative boundary input must be corrected at the source.
+        # authoritative input must be corrected at the source.
         raise BoundaryGeometryError(
-            "boundary geometry is invalid (e.g. self-intersecting) and "
+            "geometry is invalid (e.g. self-intersecting) and "
             "must be corrected at the source"
         )
 
@@ -292,6 +305,51 @@ def validate_and_canonicalize_boundary(geojson: dict[str, Any]) -> ValidatedBoun
     boundary_version = compute_boundary_version(canonical_geojson)
 
     return ValidatedBoundary(canonical_geojson=canonical_geojson, boundary_version=boundary_version)
+
+
+@dataclass(frozen=True)
+class ValidatedGeometry:
+    """Generic validate+canonicalize result (Phase 2.7A) -- canonical
+    GeoJSON plus a SHA-256 hash of that canonical form alone. Used for
+    monitoring_zone 'line' geometry; zone-level geometry_version
+    additionally folds in shape-specific metric inputs (radius_meter /
+    buffer_meter) on top of this hash -- see
+    zone_classification_service.compute_zone_geometry_version()."""
+
+    canonical_geojson: dict[str, Any]
+    geometry_hash: str
+
+
+def validate_and_canonicalize_line(geojson: dict[str, Any]) -> ValidatedGeometry:
+    """Validates and canonicalizes a LineString/MultiLineString GeoJSON
+    submission (Phase 2.7A monitoring_zone 'line' zones). Identical
+    pipeline to validate_and_canonicalize_boundary() -- CRS check,
+    finite-coordinate and range check, Shapely construction, validity
+    check (never repaired), deterministic normalization, canonical
+    GeoJSON, SHA-256 hash -- restricted to LineString/MultiLineString
+    instead of Polygon/MultiPolygon. Raises BoundaryCrsError,
+    BoundaryGeoJsonError, or BoundaryGeometryError."""
+    if not isinstance(geojson, dict):
+        raise BoundaryGeoJsonError("boundary GeoJSON must be a JSON object")
+
+    _validate_crs(geojson)
+    geometry_dict = _extract_geometry_dict(geojson, allowed_types=_LINE_GEOMETRY_TYPES)
+    _validate_finite_coordinates(geometry_dict)
+
+    try:
+        geometry = shape(geometry_dict)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise BoundaryGeometryError(
+            "geometry could not be constructed from the supplied coordinates"
+        ) from exc
+
+    _validate_geometry(geometry, allowed_types=_LINE_GEOMETRY_TYPES)
+
+    normalized = geometry.normalize()
+    canonical_geojson = _to_canonical_geojson(normalized)
+    geometry_hash = compute_boundary_version(canonical_geojson)
+
+    return ValidatedGeometry(canonical_geojson=canonical_geojson, geometry_hash=geometry_hash)
 
 
 # ---- point containment --------------------------------------------------
