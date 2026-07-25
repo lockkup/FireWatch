@@ -1,7 +1,7 @@
 import re
 from functools import lru_cache
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # A cookie-name token per RFC 6265 excludes separators/whitespace; this is a
@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # which requires it only at request time, never at import time, and
     # never logs, returns, or includes it in any exception message.
     FIRMS_API_BASE_URL: str = "https://firms.modaps.eosdis.nasa.gov/api/area/csv"
-    FIRMS_MAP_KEY: str = ""
+    FIRMS_MAP_KEY: str = Field(default="", repr=False)
     FIRMS_SOURCES: str = "VIIRS_NOAA20_NRT,VIIRS_NOAA21_NRT"
     FIRMS_DAY_RANGE: int = 1
     FIRMS_TIMEOUT_SECONDS: float = 10.0

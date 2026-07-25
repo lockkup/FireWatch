@@ -28,7 +28,7 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_six_migration_files_exist():
+def test_exactly_seven_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
@@ -37,19 +37,20 @@ def test_exactly_six_migration_files_exist():
         "0004_audit_logging.py",
         "0005_expand_boundary_version.py",
         "0006_monitoring_zone.py",
+        "0007_heat_source_permission.py",
     ]
 
 
-def test_chain_has_exactly_six_revisions():
+def test_chain_has_exactly_seven_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 6
+    assert len(revisions) == 7
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0006_monitoring_zone"]
+    assert heads == ["0007_heat_source_permission"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -94,13 +95,20 @@ def test_revision_0006_points_to_revision_0005():
     assert revision.down_revision == "0005_expand_boundary_version"
 
 
+def test_revision_0007_points_to_revision_0006():
+    script = _script_directory()
+    revision = script.get_revision("0007_heat_source_permission")
+    assert revision.down_revision == "0006_monitoring_zone"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all six revisions in order.
+    # Walking from the head must reach all seven revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0007_heat_source_permission",
         "0006_monitoring_zone",
         "0005_expand_boundary_version",
         "0004_audit_logging",
@@ -158,6 +166,18 @@ def test_no_table_is_created_twice_across_the_chain():
     assert create_call not in phase5_source
     assert phase6_source.count(create_call) == 1
 
+    phase7_source = _read("0007_heat_source_permission.py")
+
+    for table_name in ("permanent_heat_source", "burn_permission"):
+        create_call = f'op.create_table(\n        "{table_name}"'
+        assert create_call not in phase1_source
+        assert create_call not in phase2_source
+        assert create_call not in phase3_source
+        assert create_call not in phase4_source
+        assert create_call not in phase5_source
+        assert create_call not in phase6_source
+        assert phase7_source.count(create_call) == 1
+
 
 def test_phase3_migration_does_not_create_audit_log():
     phase3_source = _read("0003_auth_foundation.py")
@@ -188,6 +208,29 @@ def test_phase6_migration_creates_only_monitoring_zone():
     upgrade_body = phase6_source[upgrade_start:downgrade_start]
     assert upgrade_body.count("op.create_table(") == 1
     assert 'op.create_table(\n        "monitoring_zone"' in upgrade_body
+
+
+def test_phase7_migration_creates_only_heat_source_and_permission_tables():
+    phase7_source = _read("0007_heat_source_permission.py")
+    upgrade_start = phase7_source.index("def upgrade() -> None:")
+    downgrade_start = phase7_source.index("def downgrade() -> None:")
+    upgrade_body = phase7_source[upgrade_start:downgrade_start]
+    assert upgrade_body.count("op.create_table(") == 2
+    assert 'op.create_table(\n        "permanent_heat_source"' in upgrade_body
+    assert 'op.create_table(\n        "burn_permission"' in upgrade_body
+    # No existing table (including monitoring_zone) is altered.
+    assert "op.add_column(" not in upgrade_body
+    assert "op.drop_column(" not in upgrade_body
+    assert "op.alter_column(" not in upgrade_body
+
+
+def test_phase6_migration_file_is_unchanged_by_phase7():
+    # 0006_monitoring_zone.py's own geometry_type CHECK constraint must
+    # remain exactly ('polygon', 'circle', 'line') -- approved Phase 2.9A
+    # decision explicitly forbids adding 'point' or touching this file.
+    phase6_source = _read("0006_monitoring_zone.py")
+    assert "geometry_type IN ('polygon', 'circle', 'line')" in phase6_source
+    assert "'point'" not in phase6_source
 
 
 def test_no_occurrence_of_old_revision_identifier_remains():

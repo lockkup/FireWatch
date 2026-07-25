@@ -133,3 +133,32 @@ MONITORING_ZONE_LONGITUDE_MAX = 180
 # firebreak) as well as increase it. Range approved 2026-07-22.
 ZONE_RISK_SCORE_ADJUSTMENT_MIN = -100
 ZONE_RISK_SCORE_ADJUSTMENT_MAX = 100
+
+# Column length limits and allowed values for permanent_heat_source
+# (Phase 2.9A -- Known Heat Source and Burn Permission Persistence
+# Foundation). latitude/longitude/radius_meter reuse monitoring_zone's
+# own Numeric precision (see app/models/monitoring_zone.py) --
+# center_latitude/center_longitude are Numeric(9,6) and radius_meter is
+# Numeric(10,2); normal_frp_min/normal_frp_max reuse
+# satellite_hotspot.frp's Numeric(8,2) precision.
+PERMANENT_HEAT_SOURCE_NAME_MAX_LENGTH = 150
+PERMANENT_HEAT_SOURCE_TYPE_MAX_LENGTH = 30
+PERMANENT_HEAT_SOURCE_TYPES: tuple[str, ...] = (
+    "factory",
+    "incinerator",
+    "waste_site",
+    "regular_burn_point",
+    "other",
+)
+
+# Column length limits and allowed values for burn_permission (Phase
+# 2.9A). 'future' and 'expired' are deliberately never members of
+# BURN_PERMISSION_STATUSES -- both are derived from
+# start_datetime/end_datetime at query time, never stored (see
+# app/repositories/burn_permission_repository.py).
+BURN_PERMISSION_APPROVAL_REFERENCE_MAX_LENGTH = 100
+BURN_PERMISSION_TYPE_MAX_LENGTH = 50
+BURN_PERMISSION_RESPONSIBLE_NAME_MAX_LENGTH = 150
+BURN_PERMISSION_CONTACT_PHONE_MAX_LENGTH = 20
+BURN_PERMISSION_STATUS_MAX_LENGTH = 20
+BURN_PERMISSION_STATUSES: tuple[str, ...] = ("pending", "approved", "revoked", "cancelled")
