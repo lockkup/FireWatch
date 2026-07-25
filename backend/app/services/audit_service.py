@@ -53,6 +53,14 @@ AUDIT_ACTION_MONITORING_ZONE_CREATED = "monitoring_zone.created"
 AUDIT_ACTION_MONITORING_ZONE_UPDATED = "monitoring_zone.updated"
 AUDIT_ACTION_MONITORING_ZONE_DEACTIVATED = "monitoring_zone.deactivated"
 
+# Phase 2.9C1 -- Permanent Heat Source Management API. Only mutations
+# are audited; successful GET reads are never audited (see
+# app/api/endpoints/permanent_heat_sources.py), matching the Phase 2.5/
+# 2.7B convention exactly.
+AUDIT_ACTION_PERMANENT_HEAT_SOURCE_CREATED = "permanent_heat_source.created"
+AUDIT_ACTION_PERMANENT_HEAT_SOURCE_UPDATED = "permanent_heat_source.updated"
+AUDIT_ACTION_PERMANENT_HEAT_SOURCE_DEACTIVATED = "permanent_heat_source.deactivated"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
@@ -62,6 +70,7 @@ RESOURCE_TYPE_ROUTE = "route"
 RESOURCE_TYPE_AREA_TYPE = "area_type"
 RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
 RESOURCE_TYPE_MONITORING_ZONE = "monitoring_zone"
+RESOURCE_TYPE_PERMANENT_HEAT_SOURCE = "permanent_heat_source"
 
 # A CLI script invocation (scripts/create_admin.py) has no HTTP
 # method/route of its own -- audit_log.http_method/route are NOT NULL, so

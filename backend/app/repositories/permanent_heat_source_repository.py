@@ -1,3 +1,5 @@
+from typing import Any
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -5,15 +7,15 @@ from app.models.permanent_heat_source import PermanentHeatSource
 
 
 class PermanentHeatSourceRepository:
-    """Persistence-only access to permanent_heat_source (Phase 2.9A).
+    """Persistence-only access to permanent_heat_source (Phase 2.9A;
+    list()/apply_changes() added in Phase 2.9C1 for the management API).
 
     Deliberately contains no business logic or classification math --
-    that belongs to a future Phase 2.9B classifier service, not here.
-    This class only ever flushes, never commits or rolls back the outer
-    transaction. No hard-delete method -- deactivation (a normal
-    is_active mutation) belongs to a future service layer, not this
-    phase, and there is no update method here at all yet (Phase 2.9A is
-    create/read only).
+    that belongs to heat_source_classification_service.py (Phase 2.9B),
+    not here. This class only ever flushes, never commits or rolls back
+    the outer transaction. No hard-delete method -- deactivation is a
+    normal is_active mutation applied through apply_changes(), same as
+    any other field (see PermanentHeatSourceService, Phase 2.9C1).
     """
 
     def __init__(self, db: Session) -> None:
@@ -77,3 +79,37 @@ class PermanentHeatSourceRepository:
                 .order_by(PermanentHeatSource.source_id)
             )
         )
+
+    def list(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        zone_id: int | None = None,
+        source_type: str | None = None,
+        is_active: bool | None = None,
+    ) -> list[PermanentHeatSource]:
+        """General-purpose listing for the management API (Phase 2.9C1) --
+        all three filters are optional and additive; omitting all three
+        reproduces the original unfiltered, paginated listing exactly.
+        Deliberately separate from list_active_by_zone() above, which
+        Phase 2.9B's classifier depends on for its exact contract
+        (zone_id + is_active=True only, no pagination) -- this method
+        never replaces or is called by that one."""
+        stmt = select(PermanentHeatSource).order_by(PermanentHeatSource.source_id)
+        if zone_id is not None:
+            stmt = stmt.where(PermanentHeatSource.zone_id == zone_id)
+        if source_type is not None:
+            stmt = stmt.where(PermanentHeatSource.source_type == source_type)
+        if is_active is not None:
+            stmt = stmt.where(PermanentHeatSource.is_active.is_(is_active))
+        stmt = stmt.offset(skip).limit(limit)
+        return list(self._db.scalars(stmt))
+
+    def apply_changes(self, source: PermanentHeatSource, changes: dict[str, Any]) -> None:
+        """Apply an already-decided set of field changes to an existing
+        row. Never decides *what* changed -- the caller
+        (PermanentHeatSourceService) has already computed `changes`."""
+        for field_name, value in changes.items():
+            setattr(source, field_name, value)
+        self._db.flush()
