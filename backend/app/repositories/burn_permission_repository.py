@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -9,14 +10,16 @@ _APPROVED_STATUS = "approved"
 
 
 class BurnPermissionRepository:
-    """Persistence-only access to burn_permission (Phase 2.9A).
+    """Persistence-only access to burn_permission (Phase 2.9A;
+    list()/apply_changes() added in Phase 2.9C2 for the management API).
 
     Deliberately contains no business logic or classification math --
-    that belongs to a future Phase 2.9B classifier service, not here.
-    This class only ever flushes, never commits or rolls back the outer
-    transaction. No hard-delete method -- a permit is deactivated only
-    by changing permission_status (e.g. to 'revoked'/'cancelled'), which
-    belongs to a future service layer, not this phase.
+    that belongs to heat_source_classification_service.py (Phase 2.9B),
+    not here. This class only ever flushes, never commits or rolls back
+    the outer transaction. No hard-delete method -- a permit is
+    deactivated only by changing permission_status (e.g. to
+    'revoked'/'cancelled') via apply_changes(), never by deleting the
+    row (see BurnPermissionService, Phase 2.9C2).
     """
 
     def __init__(self, db: Session) -> None:
@@ -53,6 +56,23 @@ class BurnPermissionRepository:
             select(BurnPermission).where(BurnPermission.permission_id == permission_id)
         )
 
+    def get_by_id_for_update(self, permission_id: int) -> BurnPermission | None:
+        """Row-locked read (SELECT ... FOR UPDATE) for a lifecycle-
+        mutating operation (BurnPermissionService.update()/approve()/
+        revoke()/cancel()) -- a concurrent transaction attempting this
+        same locked read blocks until this transaction commits or rolls
+        back, then observes the now-committed status, instead of two
+        concurrent transactions both reading a stale 'pending' and both
+        successfully overwriting each other (a lost update, with two
+        contradictory audit rows). Exact same PK predicate as
+        get_by_id() above, which remains unlocked and is still used for
+        every read-only GET. Never commits or rolls back -- lock release
+        is entirely the caller's normal commit()/rollback(), exactly
+        like every other repository call in this class."""
+        return self._db.scalar(
+            select(BurnPermission).where(BurnPermission.permission_id == permission_id).with_for_update()
+        )
+
     # NOTE: list_valid_for_zone_at() is deliberately defined before any
     # future `list()` method would be -- see the identical
     # `list`-shadowing correction referenced in
@@ -83,3 +103,51 @@ class BurnPermissionRepository:
                 .order_by(BurnPermission.permission_id)
             )
         )
+
+    def list(
+        self,
+        *,
+        skip: int = 0,
+        limit: int = 100,
+        zone_id: int | None = None,
+        permission_status: str | None = None,
+        valid_at: datetime | None = None,
+    ) -> list[BurnPermission]:
+        """General-purpose listing for the management API (Phase 2.9C2)
+        -- all filters are optional and additive; omitting all of them
+        reproduces the original unfiltered, paginated listing exactly.
+
+        valid_at (if supplied) only adds the inclusive
+        [start_datetime, end_datetime] window predicate -- it never
+        implies or forces permission_status='approved'. A caller that
+        wants "legally valid right now" must supply both
+        permission_status='approved' and valid_at explicitly; this
+        method never silently narrows to approved-only the way
+        list_valid_for_zone_at() does. The caller is responsible for
+        rejecting a timezone-aware valid_at before calling this method
+        -- naive-UTC is assumed here, matching every other datetime
+        column in this table.
+
+        Deliberately separate from list_valid_for_zone_at() above, which
+        Phase 2.9B's classifier depends on for its exact contract
+        (approved-only, always time-filtered, no pagination) -- this
+        method never replaces or is called by that one."""
+        stmt = select(BurnPermission).order_by(BurnPermission.permission_id)
+        if zone_id is not None:
+            stmt = stmt.where(BurnPermission.zone_id == zone_id)
+        if permission_status is not None:
+            stmt = stmt.where(BurnPermission.permission_status == permission_status)
+        if valid_at is not None:
+            stmt = stmt.where(BurnPermission.start_datetime <= valid_at).where(
+                BurnPermission.end_datetime >= valid_at
+            )
+        stmt = stmt.offset(skip).limit(limit)
+        return list(self._db.scalars(stmt))
+
+    def apply_changes(self, permission: BurnPermission, changes: dict[str, Any]) -> None:
+        """Apply an already-decided set of field changes to an existing
+        row. Never decides *what* changed -- the caller
+        (BurnPermissionService) has already computed `changes`."""
+        for field_name, value in changes.items():
+            setattr(permission, field_name, value)
+        self._db.flush()

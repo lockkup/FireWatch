@@ -61,6 +61,18 @@ AUDIT_ACTION_PERMANENT_HEAT_SOURCE_CREATED = "permanent_heat_source.created"
 AUDIT_ACTION_PERMANENT_HEAT_SOURCE_UPDATED = "permanent_heat_source.updated"
 AUDIT_ACTION_PERMANENT_HEAT_SOURCE_DEACTIVATED = "permanent_heat_source.deactivated"
 
+# Phase 2.9C2 -- Burn Permission Lifecycle Management API. Only
+# mutations are audited; successful GET reads are never audited (see
+# app/api/endpoints/burn_permissions.py), matching the Phase 2.5/2.7B/
+# 2.9C1 convention exactly. approve/revoke/cancel are each their own
+# action, distinct from the general "updated" action used for a plain
+# PUT while pending.
+AUDIT_ACTION_BURN_PERMISSION_CREATED = "burn_permission.created"
+AUDIT_ACTION_BURN_PERMISSION_UPDATED = "burn_permission.updated"
+AUDIT_ACTION_BURN_PERMISSION_APPROVED = "burn_permission.approved"
+AUDIT_ACTION_BURN_PERMISSION_REVOKED = "burn_permission.revoked"
+AUDIT_ACTION_BURN_PERMISSION_CANCELLED = "burn_permission.cancelled"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
@@ -71,6 +83,7 @@ RESOURCE_TYPE_AREA_TYPE = "area_type"
 RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
 RESOURCE_TYPE_MONITORING_ZONE = "monitoring_zone"
 RESOURCE_TYPE_PERMANENT_HEAT_SOURCE = "permanent_heat_source"
+RESOURCE_TYPE_BURN_PERMISSION = "burn_permission"
 
 # A CLI script invocation (scripts/create_admin.py) has no HTTP
 # method/route of its own -- audit_log.http_method/route are NOT NULL, so

@@ -723,13 +723,6 @@ def test_router_registered_exactly_once():
     assert len(matching_routes) == 1
 
 
-def test_no_burn_permission_endpoint_exists():
-    burn_permission_routes = [
-        route for route in app.routes if "burn-permission" in getattr(route, "path", "")
-    ]
-    assert burn_permission_routes == []
-
-
 def test_no_network_or_frontend_reference_in_endpoint_module():
     from pathlib import Path
 
