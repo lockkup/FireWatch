@@ -129,3 +129,50 @@ Migration `0008` creates the schema only — it never inserts a `phase3a-v1` row
 ### Still not in scope
 
 No evaluation persistence (`hotspot_risk_evaluation` is deferred to Phase 3B2, in a separate migration `0009`), no API/router, no worker integration, no alert or notification code. Phase 3B1 is schema, model, repository, service, and a manual seed script only.
+
+## Phase 3B2 — Hotspot Risk Evaluation Persistence and Integration
+
+Phase 3B2 adds **append-only persistence for one hotspot's risk-evaluation outcome**, and the integration service that produces it by combining monitoring-area containment (Phase 2.6), monitoring-zone classification (Phase 2.7A), `area_type.default_risk_score`, heat-source/burn-permission facts (Phase 2.9B), the active Phase 3B1 policy, and the unchanged Phase 3A rule engine (`app/rules/risk_rule_engine.py`, byte-identical). It does not implement an API, worker, scheduler, alert, or notification.
+
+### `satellite_hotspot` remains immutable
+
+No field on `satellite_hotspot` (including `monitoring_area_id` and `is_within_monitoring_scope`) is ever written by this phase. Every resolved fact belongs exclusively to the new `hotspot_risk_evaluation` table, one append-only row per evaluation attempt.
+
+### Scope resolution
+
+Resolved by `HotspotRiskEvaluationService` itself, entirely *before* `risk_rule_engine` is ever invoked — there is no scoring concept for a hotspot with no matched zone:
+
+| Condition | `evaluation_status` | reason code | persisted |
+|---|---|---|---|
+| Outside every active monitoring area | `outside_monitoring_scope` | `outside_all_monitoring_areas` | no `monitoring_area_id`, no `zone_id`, no score |
+| Inside an active monitoring area, no matching active zone | `outside_monitoring_scope` | `no_matching_zone` | `monitoring_area_id` only |
+| More than one active monitoring area contains the point | `configuration_error` | `ambiguous_monitoring_area` | neither id; never guessed |
+| A monitoring-zone priority tie | `configuration_error` | `zone_priority_tie` | `monitoring_area_id` only |
+
+The zone-priority-tie case deliberately reuses `risk_rule_engine`'s own, already-approved `CONFIG_ERROR_ZONE_PRIORITY_TIE` / `"zone_priority_tie"` configuration-error vocabulary (via `HotspotRiskEvaluationInput.configuration_error_codes`) instead of introducing a second, competing reason code for the same condition. `ambiguous_monitoring_area` and the two `outside_monitoring_scope` reasons have no equivalent inside `risk_rule_engine` at all — those rows are built directly, without ever constructing a `HotspotRiskEvaluationInput`.
+
+### Policy loading
+
+Exactly one active policy is loaded once per `evaluate_many()` call — never once per hotspot — via `RiskScoringPolicyService.load_active_policy()` (the same unchanged Phase 3A `RiskScoringPolicy` dataclass) plus `RiskScoringPolicyRepository.get_active()` for its `policy_id`. A missing or invalid active policy raises before any evaluation row for that cycle is written; `phase3a-v1` (or any other hardcoded policy) is never silently substituted.
+
+### `hotspot_risk_evaluation`
+
+Created by migration `0009`. `evaluation_id` primary key; `hotspot_id`/`policy_id`/`policy_version`/`input_fingerprint` together identify one evaluation attempt; every other column is that attempt's resolved outcome (`evaluation_status`, `monitoring_area_id`, `zone_id`, `base_score`, `zone_adjustment`, `raw_score`, `final_score`, `risk_level`, `contributions`, `reason_codes`, `confirmed_normal_source_ids`, `valid_permission_ids`, `requires_full_evaluation`, `created_at`).
+
+`ck_hotspot_risk_evaluation_status_field_consistency` is this table's database-level enforcement of the scope-resolution rules above: a `'scored'` row always has `base_score`/`zone_adjustment`/`raw_score`/`final_score`/`risk_level`/`zone_id`/`monitoring_area_id` all populated; every other status always has the five score/level fields NULL. `ck_hotspot_risk_evaluation_zone_requires_area` additionally forbids a `zone_id` without its owning `monitoring_area_id`. `ck_hotspot_risk_evaluation_requires_full_evaluation_true` is the database-level mirror of the Phase 2.9B/3A never-drop guarantee — `requires_full_evaluation` is never anything but true.
+
+No update or delete method exists anywhere in `HotspotRiskEvaluationRepository` — every row, once written, is immutable and permanent.
+
+### Idempotency and the input fingerprint
+
+`UNIQUE (hotspot_id, policy_id, input_fingerprint)` is the actual database-level enforcement of idempotency. `input_fingerprint` (`app/services/risk_input_fingerprint.py`) is a 64-character lowercase SHA-256 hex digest over every fact capable of changing the persisted row: hotspot identity and detection inputs, the snapshotted policy's identity/values/bands, scope status, selected area/zone ids, base score/zone adjustment, heat-source evaluation facts, confirmed-normal source ids, valid permission ids, and `requires_full_evaluation`. Re-evaluating the same hotspot with identical canonical inputs always resolves to the existing row; a changed policy or a changed classification input always produces a different digest and therefore a new append-only row.
+
+A concurrent duplicate insert (two sessions racing the same identity) is recovered the same way `HotspotRepository.add_hotspot()` already handles the `dedup_fingerprint` race: a nested `SAVEPOINT` insert, and on `IntegrityError`, a re-select by the exact unique identity, returning the winner rather than raising.
+
+### Transactions
+
+`HotspotRiskEvaluationRepository` only ever flushes. `HotspotRiskEvaluationService` owns every commit/rollback: each hotspot's evaluation is its own success/failure unit — exactly one commit on success (whether newly inserted or an idempotent/race-recovered existing row), exactly one rollback on an unexpected `SQLAlchemyError`, always re-raised as a sanitized `HotspotRiskEvaluationPersistenceError` that never carries raw driver text.
+
+### Still not in scope
+
+No API/router, no worker/scheduler integration, no alert or notification code, no `fire_event`/`fire_alert`/`fire_verification`/`ai_analysis_result` table. Phase 3B2 is migration, model, repository, fingerprint utility, and integration service only.

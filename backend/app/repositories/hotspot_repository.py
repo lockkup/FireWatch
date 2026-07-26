@@ -39,6 +39,14 @@ class HotspotRepository:
             )
         )
 
+    def get_by_id(self, hotspot_id: int) -> SatelliteHotspot | None:
+        """Existing-record lookup by primary key (Phase 3B2 --
+        HotspotRiskEvaluationService resolves a batch of hotspot_ids to
+        their SatelliteHotspot rows before evaluating each one)."""
+        return self._db.scalar(
+            select(SatelliteHotspot).where(SatelliteHotspot.hotspot_id == hotspot_id)
+        )
+
     def add_hotspot(self, hotspot: SatelliteHotspot) -> SatelliteHotspot:
         """Insert a new hotspot row.
 

@@ -179,3 +179,40 @@ RISK_SCORING_POLICY_BAND_NAME_MAX_LENGTH = 20
 # against this generated column (repository queries, the migration's
 # own CASE expression) must use this exact literal.
 RISK_SCORING_POLICY_ACTIVE_SLOT_VALUE = 1
+
+# Column length limits and allowed values for hotspot_risk_evaluation
+# (Phase 3B2 -- Hotspot Risk Evaluation Persistence and Integration).
+# policy_version reuses RISK_SCORING_POLICY_VERSION_MAX_LENGTH above (the
+# same versioned-policy identity, snapshotted at evaluation time) --
+# deliberately not duplicated as a second "the" policy-version length.
+HOTSPOT_RISK_EVALUATION_STATUS_MAX_LENGTH = 30
+HOTSPOT_RISK_EVALUATION_STATUSES: tuple[str, ...] = (
+    "scored",
+    "outside_monitoring_scope",
+    "configuration_error",
+)
+# risk_level's vocabulary is deliberately NOT a fixed CHECK-constrained
+# set (see docs/risk-scoring.md -- a future policy version may introduce
+# a different band name) -- only its column length is constrained here.
+HOTSPOT_RISK_EVALUATION_RISK_LEVEL_MAX_LENGTH = 20
+
+# SHA-256 hex digest length, matching DEDUP_FINGERPRINT_LENGTH /
+# MONITORING_ZONE_GEOMETRY_VERSION_LENGTH / SESSION_TOKEN_HASH_LENGTH
+# above -- a separate constant per fingerprint domain (never shared)
+# even though the value is identical.
+HOTSPOT_RISK_EVALUATION_INPUT_FINGERPRINT_LENGTH = 64
+
+# Scope-resolution reason codes resolved entirely at the Phase 3B2
+# integration-service level, before app.rules.risk_rule_engine is ever
+# invoked -- a hotspot outside every active monitoring area, or inside
+# one with no matching zone, is never handed to the Phase 3A engine at
+# all (there is no scoring concept for a hotspot with no zone). A
+# monitoring-zone priority tie is deliberately NOT listed here -- that
+# configuration_error is routed through risk_rule_engine's own existing
+# CONFIG_ERROR_ZONE_PRIORITY_TIE / "zone_priority_tie" reason code (see
+# hotspot_risk_evaluation_service.py), reusing the Phase 3A engine's
+# already-approved vocabulary instead of introducing a second, competing
+# name for the same condition.
+REASON_OUTSIDE_ALL_MONITORING_AREAS = "outside_all_monitoring_areas"
+REASON_NO_MATCHING_ZONE = "no_matching_zone"
+REASON_AMBIGUOUS_MONITORING_AREA = "ambiguous_monitoring_area"
