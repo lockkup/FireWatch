@@ -162,3 +162,20 @@ BURN_PERMISSION_RESPONSIBLE_NAME_MAX_LENGTH = 150
 BURN_PERMISSION_CONTACT_PHONE_MAX_LENGTH = 20
 BURN_PERMISSION_STATUS_MAX_LENGTH = 20
 BURN_PERMISSION_STATUSES: tuple[str, ...] = ("pending", "approved", "revoked", "cancelled")
+
+# Column length limits and generated-column constant for
+# risk_scoring_policy / risk_scoring_policy_band (Phase 3B1 -- Risk
+# Scoring Policy Persistence Foundation). A stored policy's own
+# score_min/score_max/adjustment values are validated only for internal
+# consistency (min <= max, adjustments non-positive) at both the
+# database CHECK constraints and RiskScoringPolicyService -- RISK_SCORE_MIN/
+# RISK_SCORE_MAX above already define the Phase 3A v1 scale and are
+# deliberately not duplicated here as a second "the" min/max pair.
+RISK_SCORING_POLICY_VERSION_MAX_LENGTH = 50
+RISK_SCORING_POLICY_BAND_NAME_MAX_LENGTH = 20
+
+# The single value active_policy_slot takes for an active policy row --
+# an inactive row's slot is always NULL. Every equality comparison
+# against this generated column (repository queries, the migration's
+# own CASE expression) must use this exact literal.
+RISK_SCORING_POLICY_ACTIVE_SLOT_VALUE = 1

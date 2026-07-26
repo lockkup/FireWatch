@@ -6,6 +6,7 @@ from app.models.monitoring_area import MonitoringArea
 from app.models.monitoring_zone import MonitoringZone
 from app.models.permanent_heat_source import PermanentHeatSource
 from app.models.provider_sync_status import ProviderSyncStatus
+from app.models.risk_scoring_policy import RiskScoringPolicyBandRecord, RiskScoringPolicyRecord
 from app.models.satellite_hotspot import SatelliteHotspot
 from app.models.user import AppUser
 from app.models.user_session import UserSession
@@ -20,6 +21,8 @@ __all__ = [
     "MonitoringZone",
     "PermanentHeatSource",
     "ProviderSyncStatus",
+    "RiskScoringPolicyBandRecord",
+    "RiskScoringPolicyRecord",
     "SatelliteHotspot",
     "UserSession",
 ]

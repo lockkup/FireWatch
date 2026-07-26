@@ -28,7 +28,7 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_seven_migration_files_exist():
+def test_exactly_eight_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
@@ -38,19 +38,20 @@ def test_exactly_seven_migration_files_exist():
         "0005_expand_boundary_version.py",
         "0006_monitoring_zone.py",
         "0007_heat_source_permission.py",
+        "0008_risk_scoring_policy.py",
     ]
 
 
-def test_chain_has_exactly_seven_revisions():
+def test_chain_has_exactly_eight_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 7
+    assert len(revisions) == 8
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0007_heat_source_permission"]
+    assert heads == ["0008_risk_scoring_policy"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -101,13 +102,20 @@ def test_revision_0007_points_to_revision_0006():
     assert revision.down_revision == "0006_monitoring_zone"
 
 
+def test_revision_0008_points_to_revision_0007():
+    script = _script_directory()
+    revision = script.get_revision("0008_risk_scoring_policy")
+    assert revision.down_revision == "0007_heat_source_permission"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all seven revisions in order.
+    # Walking from the head must reach all eight revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0008_risk_scoring_policy",
         "0007_heat_source_permission",
         "0006_monitoring_zone",
         "0005_expand_boundary_version",

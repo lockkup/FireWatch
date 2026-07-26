@@ -96,3 +96,36 @@ This result is designed to continue through a future pipeline as an explicit, ty
 ## Policy versioning
 
 Any future change to a scoring parameter or risk-band boundary requires a **new `policy_version` string** built by a new/updated factory function — `RiskScoringPolicy` instances are immutable (frozen dataclasses) and are never mutated in place. `RiskEvaluationResult.policy_version` always records exactly which policy version produced that result, so historical evaluations remain interpretable even after the approved policy changes.
+
+## Phase 3B1 — Risk Scoring Policy Persistence Foundation
+
+Phase 3B1 adds **database persistence for `RiskScoringPolicy` itself** — it does not change the Phase 3A engine (`app/rules/risk_rule_engine.py` is byte-identical) and does not yet persist any evaluation result.
+
+### Normalized tables
+
+Two new tables, created by migration `0008_risk_scoring_policy`:
+
+- **`risk_scoring_policy`** — one row per registered policy: `policy_version`, `score_min`, `score_max`, `permanent_source_adjustment`, `burn_permission_adjustment`, `is_active`, a generated `active_policy_slot` column, and `created_at`.
+- **`risk_scoring_policy_band`** — one row per named `[min_score, max_score]` band, foreign-keyed to `risk_scoring_policy`.
+
+Both are plain parameter registries — no executable code or arbitrary expression is ever stored in either table.
+
+### At most one active policy — database-enforced
+
+`active_policy_slot` is a MySQL generated column (`GENERATED ALWAYS AS (CASE WHEN is_active = 1 THEN 1 ELSE NULL END) STORED`): `1` when a policy is active, `NULL` otherwise. A `UNIQUE` constraint on that column permits any number of `NULL`s (any number of inactive policies) but **at most one row with slot `1`** — this is the actual database-level enforcement of "at most one active policy," not merely an application-level convention. Application-level `SELECT ... FOR UPDATE` (see `RiskScoringPolicyRepository.get_active_for_update()`) supports an orderly activation sequence, but the `UNIQUE` constraint remains the final race-protection layer regardless.
+
+### Immutability
+
+Policy values and bands are **immutable after registration** — there is no update method for any score/adjustment/band field anywhere in `RiskScoringPolicyRepository` or `RiskScoringPolicyService`, and no hard-delete method either. **The only mutation possible is activation state** (`is_active`, via `RiskScoringPolicyService.activate_policy()`), never a general-purpose update.
+
+### Seeding is explicit, not automatic
+
+Migration `0008` creates the schema only — it never inserts a `phase3a-v1` row. `phase3a-v1` is registered and activated by a separate, explicit, idempotent script (`scripts/seed_risk_scoring_policy.py`), run manually. It is never invoked from a migration, application startup, or worker startup. The script registers `phase3a-v1` idempotently (a no-op if already registered with identical values, a safe failure if registered with different values), and only activates it if no policy is currently active — it never deactivates a different already-active policy automatically.
+
+### Loading
+
+`RiskScoringPolicyService.load_active_policy()` reads the active `risk_scoring_policy` row and its bands and returns the **existing, unchanged Phase 3A `RiskScoringPolicy` frozen dataclass** — reusing its own `__post_init__` validation (score range, non-positive adjustments, complete/gap-free/non-overlapping band coverage) rather than reimplementing it. No ORM object, `Session`, or repository instance is ever returned. Row-local integrity (a single band's `min_score <= max_score`, a policy's `score_min <= score_max`, non-positive adjustments) is enforced by database `CHECK` constraints; the cross-row invariant that one policy's bands together form a complete cover of `[score_min, score_max]` is **not** something MySQL can express across an arbitrary number of sibling rows, so that check belongs entirely to this reused Phase 3A validation.
+
+### Still not in scope
+
+No evaluation persistence (`hotspot_risk_evaluation` is deferred to Phase 3B2, in a separate migration `0009`), no API/router, no worker integration, no alert or notification code. Phase 3B1 is schema, model, repository, service, and a manual seed script only.
