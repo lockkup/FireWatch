@@ -176,3 +176,45 @@ A concurrent duplicate insert (two sessions racing the same identity) is recover
 ### Still not in scope
 
 No API/router, no worker/scheduler integration, no alert or notification code, no `fire_event`/`fire_alert`/`fire_verification`/`ai_analysis_result` table. Phase 3B2 is migration, model, repository, fingerprint utility, and integration service only.
+
+## Phase 3B3 — Risk Evaluation Worker and Backfill
+
+Phase 3B3 adds a **dedicated, restart-safe risk-evaluation worker** and an explicit backfill mode, both built entirely on the committed Phase 3B2 `HotspotRiskEvaluationService`. It does not add an API, FastAPI startup task, frontend, alert, notification, FIRMS request, or new risk-scoring rule.
+
+### A separate worker, never the FIRMS worker
+
+`app/workers/risk_evaluation_worker.py` is a standalone entry point (`python -m app.workers.risk_evaluation_worker`) — never embedded in or imported by `app/workers/worker_runner.py` (the FIRMS ingestion worker), never started automatically from the application's own startup, and built without APScheduler, Celery, Redis, or any distributed queue. Unlike the FIRMS worker, every step here is synchronous database work — `HotspotRiskEvaluationService` performs no network I/O — so this worker uses no `asyncio` at all.
+
+Three modes: `--once` (exactly one incremental cycle), `--backfill` (one sweep of all eligible hotspots, optionally bounded by `--max-hotspots`), and the default long-running interval loop (sequential, incremental, never overlapping — exactly one `run_cycle_fn(...)` call in flight at a time).
+
+### `risk_evaluation_worker_status`
+
+Created by migration `0010`. A dedicated singleton-row status table, deliberately never `provider_sync_status` — risk evaluation is not a provider synchronization operation. `worker_name` is the primary key (the one well-known row is `app.core.constants.RISK_EVALUATION_WORKER_NAME`). Unlike `provider_sync_status` (which reuses `updated_at` as its own heartbeat), this table has a column distinct from `updated_at`: `heartbeat_at` is the domain-specific "is this claim still alive" signal, set at claim time and again after every completed batch.
+
+### Atomic claim and stale recovery
+
+`RiskEvaluationWorkerStatusRepository.try_claim()` is one guarded `UPDATE`, never `SELECT`-then-`UPDATE`: it succeeds only when `is_enabled = true` **and** (`is_running = false` **or** `heartbeat_at` is older than the stale threshold, `max(interval_minutes * 3, 60)` minutes — mirroring `provider_sync_status`'s identical formula in shape only, via its own separate constants). A disabled row can never be claimed regardless of `is_running`/`heartbeat_at`. `initialize_if_absent()` is race-safe for concurrent first creation of the singleton row (a nested-transaction insert, re-selecting the winner on `IntegrityError`), and every terminal path (success, partial failure, complete failure, configuration failure, or an unexpected exception) always releases the claim (`is_running` back to `false`) via `finalize()`.
+
+### Candidate selection
+
+`RiskEvaluationCandidateRepository` is narrowly-scoped and read-only — never a change to FIRMS ingestion behavior. Both `list_incremental_candidates()` (excludes hotspots already evaluated under the currently active `policy_id`) and `list_backfill_candidates()` (every hotspot, regardless of prior evaluation) use keyset pagination (`WHERE hotspot_id > :after_hotspot_id ORDER BY hotspot_id ASC LIMIT :batch_size`), never growing `OFFSET`. Backfill relies entirely on Phase 3B2's own fingerprint/idempotency guarantee — an unchanged hotspot re-resolves to its existing row, a changed one produces a new append-only row — never on this repository excluding already-evaluated hotspots.
+
+### Policy loaded exactly once per cycle
+
+`HotspotRiskEvaluationService.evaluate_many()` gained one smallest-additive parameter, `policy_snapshot` (default `None`, preserving its original Phase 3B2 behavior exactly), plus a public `load_active_policy_snapshot()` wrapper. `RiskEvaluationCycleOrchestrator.run_cycle()` calls `load_active_policy_snapshot()` once immediately after claiming, then passes that identical `(RiskScoringPolicyRecord, RiskScoringPolicy)` snapshot into every subsequent `evaluate_many([hotspot_id], policy_snapshot=snapshot)` call for the rest of that cycle — never reloaded per batch or per hotspot. A missing or invalid active policy aborts the cycle (`configuration_error`, mapped to `last_status='failed'` with `consecutive_failures` incremented) before any candidate is even selected.
+
+### Per-hotspot fault isolation, cycle-wide abort on the unexpected
+
+Each candidate within a selected batch is evaluated via its own `evaluate_many([hotspot_id], ...)` call, so an isolated per-hotspot domain/operational failure (`HotspotRiskEvaluationPersistenceError`, `HotspotNotFoundForEvaluationError`) never aborts the rest of the batch or cycle — the cycle continues and reports `partial_failure`. Any other, unexpected exception is deliberately **not** caught per-hotspot — it aborts the whole cycle safely (rolled back, claim released, re-raised) rather than continuing past a failure this orchestrator cannot reliably isolate. A `configuration_error`/`outside_monitoring_scope` evaluation outcome is not an exception at all — `evaluate_many()` returns it normally, so it counts as successfully processed.
+
+### Cycle outcome classification
+
+An empty candidate set is `success` with `last_success_at` preserved (no real work happened), mirroring `HotspotIngestionOrchestrator`'s identical "no eligible monitoring area" precedent. Otherwise: zero failures is `success`; some failures with at least one success is `partial_failure`; all failures is `failed` (`consecutive_failures` incremented, `last_success_at` preserved). `next_scheduled_at` is always `now + RISK_EVALUATION_INTERVAL_MINUTES`, deterministic from the orchestrator's injected/current clock. A heartbeat is recorded once per completed batch, never per hotspot.
+
+### CLI and exit codes
+
+`--once`, `--backfill` (mutually exclusive), `--batch-size`, `--interval-minutes`, and an optional bounded `--max-hotspots` are all validated before any orchestrator is built. Exit codes are deliberately **not** identical to `app/workers/worker_runner.py`'s own contract: `0` = success, empty success, *or* `skipped_already_running`; `1` = partial/operational failure; `2` = configuration failure; `3` = a clean SIGINT/SIGTERM shutdown, always, in every mode — including `--once`/`--backfill`, since a long `--backfill` sweep benefits from clean interruption just as much as the long-running loop does. Because every step in this worker is synchronous, the orchestrator's own generic exception handling already releases the claim before a shutdown signal's `ShutdownRequested` propagates, so there is no "shutdown mid-network-call leaves an abandoned claim" gap the way there is in the FIRMS worker.
+
+### Still not in scope
+
+No API/router, no alert or notification code, no FIRMS ingestion change, no new Phase 3A scoring rule. Phase 3B3 is migration, model, repository (worker-status and candidate selection), the smallest-additive Phase 3B2 service change, cycle orchestrator, and CLI entry point only.

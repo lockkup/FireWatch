@@ -31,6 +31,7 @@ from app.core.constants import (
     REASON_OUTSIDE_ALL_MONITORING_AREAS,
 )
 from app.models.hotspot_risk_evaluation import HotspotRiskEvaluation
+from app.models.risk_scoring_policy import RiskScoringPolicyRecord
 from app.models.satellite_hotspot import SatelliteHotspot
 from app.repositories.area_type_repository import AreaTypeRepository
 from app.repositories.burn_permission_repository import BurnPermissionRepository
@@ -194,15 +195,35 @@ class HotspotRiskEvaluationService:
 
     # ---- public entry point ---------------------------------------------
 
-    def evaluate_many(self, hotspot_ids: list[int]) -> list[HotspotRiskEvaluation]:
+    def evaluate_many(
+        self,
+        hotspot_ids: list[int],
+        *,
+        policy_snapshot: tuple[RiskScoringPolicyRecord, RiskScoringPolicy] | None = None,
+    ) -> list[HotspotRiskEvaluation]:
         """Evaluates every hotspot_id in `hotspot_ids`, in order.
 
         Exactly one active risk_scoring_policy is loaded once for the
         whole call -- never once per hotspot (approved Phase 3B2 rule
         3). A missing, invalid, or unloadable active policy raises
         immediately, before any evaluation row for this cycle is
-        written; a hardcoded fallback policy is never substituted."""
-        policy_record, policy = self._load_active_policy_once()
+        written; a hardcoded fallback policy is never substituted.
+
+        `policy_snapshot`, if supplied, is an already-loaded
+        `(RiskScoringPolicyRecord, RiskScoringPolicy)` pair (see
+        `load_active_policy_snapshot()` below) that this call reuses
+        as-is instead of loading its own -- the smallest additive
+        change needed for a Phase 3B3 cycle orchestrator to load the
+        active policy exactly once per claimed cycle and reuse that
+        same snapshot across every batch/evaluate_many() call in that
+        cycle, never once per batch or per hotspot (approved Phase 3B3
+        architecture decision 5). Omitting it preserves this method's
+        original Phase 3B2 behavior exactly (loads its own snapshot
+        internally, once per call)."""
+        if policy_snapshot is None:
+            policy_record, policy = self._load_active_policy_once()
+        else:
+            policy_record, policy = policy_snapshot
 
         results: list[HotspotRiskEvaluation] = []
         for hotspot_id in hotspot_ids:
@@ -211,6 +232,17 @@ class HotspotRiskEvaluationService:
                 raise HotspotNotFoundForEvaluationError(hotspot_id)
             results.append(self._evaluate_one(hotspot, policy_record=policy_record, policy=policy))
         return results
+
+    def load_active_policy_snapshot(self):
+        """Public wrapper around the same active-policy load
+        `evaluate_many()` performs internally -- exposed so a Phase 3B3
+        cycle orchestrator can load the policy exactly once per claimed
+        cycle and pass the identical snapshot into every subsequent
+        `evaluate_many(..., policy_snapshot=...)` call in that cycle.
+        Raises the same `MissingActiveRiskPolicyForEvaluationError` as
+        `evaluate_many()` for a missing/invalid/unloadable active
+        policy."""
+        return self._load_active_policy_once()
 
     def _load_active_policy_once(self):
         try:

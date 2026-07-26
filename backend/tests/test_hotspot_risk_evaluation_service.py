@@ -948,3 +948,84 @@ def test_evaluation_repository_used_by_service_is_flush_only():
     ).read_text(encoding="utf-8")
     assert "commit(" not in source
     assert "rollback(" not in source
+
+
+# ============================================================================
+# policy_snapshot -- Phase 3B3's smallest-additive change so a cycle
+# orchestrator can load the active policy exactly once per claimed
+# cycle and reuse it across every evaluate_many() call in that cycle.
+# ============================================================================
+
+
+def test_load_active_policy_snapshot_returns_record_and_policy():
+    session = FakeSession()
+    service, policy_service, policy_repository, *_ = _build_service(session, hotspots=[])
+
+    policy_record, policy = service.load_active_policy_snapshot()
+
+    assert policy_record is POLICY_RECORD
+    assert policy is POLICY
+    assert policy_service.call_count == 1
+    assert policy_repository.call_count == 1
+
+
+def test_load_active_policy_snapshot_raises_on_missing_active_policy():
+    session = FakeSession()
+    service, *_ = _build_service(session, hotspots=[], policy_record=None)
+
+    with pytest.raises(MissingActiveRiskPolicyForEvaluationError):
+        service.load_active_policy_snapshot()
+
+
+def test_evaluate_many_with_supplied_snapshot_never_loads_its_own_policy():
+    session = FakeSession()
+    hotspot = _hotspot(1, longitude=_INSIDE_ZONE_POINT[0], latitude=_INSIDE_ZONE_POINT[1])
+    service, policy_service, policy_repository, *_ = _build_service(session, hotspots=[hotspot])
+    snapshot = (POLICY_RECORD, POLICY)
+
+    results = service.evaluate_many([1], policy_snapshot=snapshot)
+
+    assert len(results) == 1
+    assert results[0].evaluation_status == "scored"
+    # The internal loader was never called at all -- the supplied
+    # snapshot was used as-is.
+    assert policy_service.call_count == 0
+    assert policy_repository.call_count == 0
+
+
+def test_evaluate_many_omitted_snapshot_preserves_original_phase3b2_behavior():
+    # Default (no policy_snapshot argument) is byte-identical to Phase
+    # 3B2's original behavior: loads its own snapshot internally, once
+    # per call.
+    session = FakeSession()
+    hotspot = _hotspot(1, longitude=_INSIDE_ZONE_POINT[0], latitude=_INSIDE_ZONE_POINT[1])
+    service, policy_service, policy_repository, *_ = _build_service(session, hotspots=[hotspot])
+
+    results = service.evaluate_many([1])
+
+    assert len(results) == 1
+    assert policy_service.call_count == 1
+    assert policy_repository.call_count == 1
+
+
+def test_one_snapshot_reused_across_many_separate_evaluate_many_calls():
+    # Simulates a Phase 3B3 cycle orchestrator's own per-hotspot loop:
+    # load_active_policy_snapshot() once, then reuse that exact snapshot
+    # across several separate evaluate_many([single_id], ...) calls --
+    # the policy is still only ever loaded once for the whole cycle.
+    session = FakeSession()
+    hotspots = [
+        _hotspot(1, longitude=_INSIDE_ZONE_POINT[0], latitude=_INSIDE_ZONE_POINT[1]),
+        _hotspot(2, longitude=_OUTSIDE_EVERYTHING_POINT[0], latitude=_OUTSIDE_EVERYTHING_POINT[1]),
+        _hotspot(3, longitude=_INSIDE_AREA_OUTSIDE_ZONE_POINT[0], latitude=_INSIDE_AREA_OUTSIDE_ZONE_POINT[1]),
+    ]
+    service, policy_service, policy_repository, *_ = _build_service(session, hotspots=hotspots)
+
+    snapshot = service.load_active_policy_snapshot()
+    assert policy_service.call_count == 1
+
+    for hotspot_id in (1, 2, 3):
+        service.evaluate_many([hotspot_id], policy_snapshot=snapshot)
+
+    assert policy_service.call_count == 1
+    assert policy_repository.call_count == 1

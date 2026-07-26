@@ -28,7 +28,7 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_nine_migration_files_exist():
+def test_exactly_ten_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
@@ -40,19 +40,20 @@ def test_exactly_nine_migration_files_exist():
         "0007_heat_source_permission.py",
         "0008_risk_scoring_policy.py",
         "0009_hotspot_risk_evaluation.py",
+        "0010_risk_evaluation_worker.py",
     ]
 
 
-def test_chain_has_exactly_nine_revisions():
+def test_chain_has_exactly_ten_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 9
+    assert len(revisions) == 10
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0009_hotspot_risk_evaluation"]
+    assert heads == ["0010_risk_evaluation_worker"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -115,13 +116,20 @@ def test_revision_0009_points_to_revision_0008():
     assert revision.down_revision == "0008_risk_scoring_policy"
 
 
+def test_revision_0010_points_to_revision_0009():
+    script = _script_directory()
+    revision = script.get_revision("0010_risk_evaluation_worker")
+    assert revision.down_revision == "0009_hotspot_risk_evaluation"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all nine revisions in order.
+    # Walking from the head must reach all ten revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0010_risk_evaluation_worker",
         "0009_hotspot_risk_evaluation",
         "0008_risk_scoring_policy",
         "0007_heat_source_permission",
@@ -220,6 +228,19 @@ def test_no_table_is_created_twice_across_the_chain():
     assert create_call not in phase8_source
     assert phase9_source.count(create_call) == 1
 
+    phase10_source = _read("0010_risk_evaluation_worker.py")
+    create_call = 'op.create_table(\n        "risk_evaluation_worker_status"'
+    assert create_call not in phase1_source
+    assert create_call not in phase2_source
+    assert create_call not in phase3_source
+    assert create_call not in phase4_source
+    assert create_call not in phase5_source
+    assert create_call not in phase6_source
+    assert create_call not in phase7_source
+    assert create_call not in phase8_source
+    assert create_call not in phase9_source
+    assert phase10_source.count(create_call) == 1
+
 
 def test_phase9_migration_creates_only_hotspot_risk_evaluation():
     phase9_source = _read("0009_hotspot_risk_evaluation.py")
@@ -231,6 +252,19 @@ def test_phase9_migration_creates_only_hotspot_risk_evaluation():
     assert "op.add_column(" not in upgrade_body
     assert "op.drop_column(" not in upgrade_body
     assert "op.alter_column(" not in upgrade_body
+
+
+def test_phase10_migration_creates_only_risk_evaluation_worker_status():
+    phase10_source = _read("0010_risk_evaluation_worker.py")
+    upgrade_start = phase10_source.index("def upgrade() -> None:")
+    downgrade_start = phase10_source.index("def downgrade() -> None:")
+    upgrade_body = phase10_source[upgrade_start:downgrade_start]
+    assert upgrade_body.count("op.create_table(") == 1
+    assert 'op.create_table(\n        "risk_evaluation_worker_status"' in upgrade_body
+    assert "op.add_column(" not in upgrade_body
+    assert "op.drop_column(" not in upgrade_body
+    assert "op.alter_column(" not in upgrade_body
+    assert 'op.create_table(\n        "provider_sync_status"' not in upgrade_body
 
 
 def test_phase3_migration_does_not_create_audit_log():

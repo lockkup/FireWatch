@@ -216,3 +216,35 @@ HOTSPOT_RISK_EVALUATION_INPUT_FINGERPRINT_LENGTH = 64
 REASON_OUTSIDE_ALL_MONITORING_AREAS = "outside_all_monitoring_areas"
 REASON_NO_MATCHING_ZONE = "no_matching_zone"
 REASON_AMBIGUOUS_MONITORING_AREA = "ambiguous_monitoring_area"
+
+# risk_evaluation_worker_status (Phase 3B3 -- Risk Evaluation Worker and
+# Backfill). A dedicated singleton-row status table -- deliberately never
+# provider_sync_status, since risk evaluation is not a provider
+# synchronization operation (approved Phase 3B3 architecture decision 2).
+# worker_name is this project's one well-known row's fixed identity, the
+# same "single fixed row" shape as provider_sync_status.provider="NASA_FIRMS"
+# (see app.integrations.firms.client.PROVIDER_NAME) but for this separate
+# domain.
+RISK_EVALUATION_WORKER_NAME_MAX_LENGTH = 50
+RISK_EVALUATION_WORKER_NAME = "risk_evaluation"
+RISK_EVALUATION_WORKER_STATUS_MAX_LENGTH = 20
+# Deliberately a separate tuple from PROVIDER_SYNC_STATUSES even though the
+# values are identical strings -- never shared across domains, matching
+# this project's existing per-domain-constant convention (see e.g.
+# RISK_SCORING_POLICY_VERSION_MAX_LENGTH's own comment above).
+RISK_EVALUATION_WORKER_STATUSES: tuple[str, ...] = (
+    "never_run",
+    "success",
+    "partial_failure",
+    "failed",
+)
+
+# Stale-claim recovery threshold for risk_evaluation_worker_status,
+# mirroring PROVIDER_SYNC_STALE_THRESHOLD_MULTIPLIER/_MINIMUM_MINUTES
+# above in formula only -- a separate constant pair, never shared, since
+# the two workers are independently configurable and independently
+# claimed. Single-MySQL-instance pilot assumption only, same as the FIRMS
+# worker's identical threshold (see
+# app/repositories/risk_evaluation_worker_status_repository.py).
+RISK_EVALUATION_STALE_THRESHOLD_MULTIPLIER = 3
+RISK_EVALUATION_STALE_THRESHOLD_MINIMUM_MINUTES = 60
