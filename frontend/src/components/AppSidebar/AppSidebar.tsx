@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { NavLink } from "react-router-dom";
 
 import {
   IconBell,
@@ -8,6 +9,7 @@ import {
   IconGrid,
   IconLayers,
   IconSettings,
+  IconWarningTriangle,
   IconZone,
 } from "../icons/Icons";
 import styles from "./AppSidebar.module.css";
@@ -16,6 +18,11 @@ interface NavItem {
   id: string;
   label: string;
   Icon: ComponentType<{ className?: string }>;
+  /** When present, this item is a real route link (react-router
+   * `NavLink`) whose active state comes from the current URL, instead
+   * of the `activeNavId`/`onNavSelect` local-state pair every other
+   * (not-yet-wired-to-a-route) item still uses. */
+  to?: string;
 }
 
 const MAIN_NAV_ITEMS: NavItem[] = [
@@ -25,6 +32,7 @@ const MAIN_NAV_ITEMS: NavItem[] = [
   { id: "zones", label: "จัดการเขตพื้นที่", Icon: IconZone },
   { id: "history", label: "ประวัติจุดความร้อน", Icon: IconClock },
   { id: "alerts", label: "การแจ้งเตือน", Icon: IconBell },
+  { id: "alert-center", label: "ศูนย์แจ้งเตือนไฟป่า", Icon: IconWarningTriangle, to: "/alerts" },
 ];
 
 const SETTINGS_NAV_ITEM: NavItem = {
@@ -50,6 +58,19 @@ function NavButton({
   onSelect: (id: string) => void;
 }) {
   const Icon = item.Icon;
+
+  if (item.to) {
+    return (
+      <NavLink
+        to={item.to}
+        className={({ isActive: routeIsActive }) => `${styles.navItem} ${routeIsActive ? styles.active : ""}`}
+      >
+        <Icon className={styles.navIcon} />
+        {item.label}
+      </NavLink>
+    );
+  }
+
   return (
     <button
       type="button"

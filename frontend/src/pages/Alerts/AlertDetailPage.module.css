@@ -1,0 +1,220 @@
+.page {
+  max-width: 760px;
+}
+
+.backLink {
+  display: inline-block;
+  margin-bottom: 14px;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.backLink:hover {
+  text-decoration: underline;
+}
+
+.stateBox {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.retryButton {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 11px;
+  padding: 9px 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.title {
+  font-size: 20px;
+  margin: 0;
+}
+
+.subtitle {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.badges {
+  display: flex;
+  gap: 8px;
+}
+
+.successNotice {
+  background: var(--success-soft);
+  color: var(--success);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+
+.errorNotice {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+
+.section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+.sectionTitle {
+  font-size: 14px;
+  margin: 0 0 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.infoGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px;
+}
+
+.infoItem {
+  min-width: 0;
+}
+
+.infoLabel {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.infoValue {
+  font-size: 14px;
+  font-weight: 800;
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.locationBox {
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.mapLink {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--primary);
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.mapLink:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.reasonList {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.contributionsBox {
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.acknowledgeButton,
+.resolveButton {
+  border: none;
+  border-radius: 11px;
+  padding: 12px 18px;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.acknowledgeButton {
+  background: var(--info);
+  color: #fff;
+}
+
+.acknowledgeButton:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.resolveButton {
+  background: var(--success);
+  color: #fff;
+}
+
+.resolveButton:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.acknowledgeButton:disabled,
+.resolveButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.acknowledgeButton:focus-visible,
+.resolveButton:focus-visible {
+  outline: 2px solid var(--primary-dark);
+  outline-offset: 2px;
+}
+
+@media (max-width: 680px) {
+  .page {
+    max-width: 100%;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+
+  .acknowledgeButton,
+  .resolveButton {
+    width: 100%;
+  }
+}

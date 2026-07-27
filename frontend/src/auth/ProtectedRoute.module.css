@@ -1,0 +1,11 @@
+.loading {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 14px;
+  padding: 24px;
+  text-align: center;
+}

@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+
+/**
+ * Source-text scans (Phase 4A section 13/14 scope guarantees) --
+ * mirrors the backend's own convention of asserting forbidden
+ * substrings never appear in committed source, rather than only
+ * asserting present behavior. Uses Vite's built-in `?raw` glob import
+ * (no Node fs/path APIs, no new dependency) so this runs identically
+ * under the project's existing Vitest/jsdom setup.
+ */
+const rawModules = import.meta.glob("./**/*.{ts,tsx}", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+}) as Record<string, string>;
+
+const APPLICATION_SOURCE_FILES = Object.entries(rawModules).filter(
+  ([path]) => !path.endsWith(".test.ts") && !path.endsWith(".test.tsx") && !path.includes("/mocks/"),
+);
+
+describe("Phase 4A scope guards", () => {
+  it("never calls console.log/warn/error/debug/info anywhere in application source", () => {
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) =>
+      /console\.(log|warn|error|debug|info)\(/.test(text),
+    ).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("never persists to localStorage/sessionStorage", () => {
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) =>
+      /\b(local|session)Storage\.(setItem|getItem|removeItem|clear)\(/.test(text),
+    ).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("never uses setInterval-based polling or the browser Notification API", () => {
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) =>
+      /setInterval\(|new Notification\(|Notification\.requestPermission/.test(text),
+    ).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("never references LINE/SMTP/webhook/push/service-worker external-delivery integrations", () => {
+    const forbidden = [/LINE_CHANNEL/, /line-notify/i, /smtp/i, /webhook/i, /push notification/i, /service-?worker/i];
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(
+      ([path]) => path,
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("the fire alert API module only calls the four committed endpoints", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/fireAlerts.ts"))!;
+    expect(text).toContain("`/fire-alerts$");
+    expect(text).toContain("`/fire-alerts/${alertId}`");
+    expect(text).toContain("`/fire-alerts/${alertId}/acknowledge`");
+    expect(text).toContain("`/fire-alerts/${alertId}/resolve`");
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("the shared API client is the only place that reads document.cookie", () => {
+    const offenders = APPLICATION_SOURCE_FILES.filter(
+      ([path, text]) => !path.endsWith("/api/client.ts") && text.includes("document.cookie"),
+    ).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+});
