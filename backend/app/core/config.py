@@ -76,6 +76,28 @@ class Settings(BaseSettings):
             raise ValueError("RISK_EVALUATION_BATCH_SIZE must be positive")
         return value
 
+    # Dedicated alert-generation worker (Phase 3C -- Fire Alert Generation
+    # and Persistence). Deliberately separate from
+    # RISK_EVALUATION_INTERVAL_MINUTES/RISK_EVALUATION_BATCH_SIZE above --
+    # this worker is never embedded in or scheduled alongside the
+    # risk-evaluation worker (approved Phase 3C architecture decision 1).
+    ALERT_GENERATION_INTERVAL_MINUTES: int = 60
+    ALERT_GENERATION_BATCH_SIZE: int = 200
+
+    @field_validator("ALERT_GENERATION_INTERVAL_MINUTES")
+    @classmethod
+    def _validate_alert_generation_interval_minutes(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("ALERT_GENERATION_INTERVAL_MINUTES must be positive")
+        return value
+
+    @field_validator("ALERT_GENERATION_BATCH_SIZE")
+    @classmethod
+    def _validate_alert_generation_batch_size(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("ALERT_GENERATION_BATCH_SIZE must be positive")
+        return value
+
     # Authentication foundation (Phase 2.4a). No JWT signing key and no
     # session-signing secret here -- the session/CSRF tokens are opaque
     # random values, verified only by looking up their SHA-256 hash in the

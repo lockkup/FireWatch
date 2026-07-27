@@ -248,3 +248,57 @@ RISK_EVALUATION_WORKER_STATUSES: tuple[str, ...] = (
 # app/repositories/risk_evaluation_worker_status_repository.py).
 RISK_EVALUATION_STALE_THRESHOLD_MULTIPLIER = 3
 RISK_EVALUATION_STALE_THRESHOLD_MINIMUM_MINUTES = 60
+
+# Column length limits and allowed values for fire_alert (Phase 3C --
+# Fire Alert Generation and Persistence). alert_type has exactly one
+# allowed value today ("fire_risk") but is still modeled as a
+# CHECK-constrained column (never a hardcoded literal only in Python)
+# so a future alert type never silently bypasses database-level
+# validation. severity is deliberately a strict subset of
+# HOTSPOT_RISK_EVALUATION_RISK_LEVEL_MAX_LENGTH's broader risk_level
+# vocabulary -- only "high"/"critical" risk levels ever produce a fire
+# alert (approved Phase 3C eligibility policy, phase3c-v1).
+FIRE_ALERT_TYPE_MAX_LENGTH = 20
+FIRE_ALERT_TYPES: tuple[str, ...] = ("fire_risk",)
+FIRE_ALERT_TYPE_FIRE_RISK = "fire_risk"
+
+FIRE_ALERT_SEVERITY_MAX_LENGTH = 20
+FIRE_ALERT_SEVERITIES: tuple[str, ...] = ("high", "critical")
+
+# alert_status's lifecycle vocabulary is intentionally broader than what
+# Phase 3C ever writes -- every alert this phase creates is "open"; no
+# lifecycle-mutation method (acknowledge/resolve) exists anywhere in
+# this phase. "acknowledged"/"resolved" are reserved column values only,
+# for a later phase to implement.
+FIRE_ALERT_STATUS_MAX_LENGTH = 20
+FIRE_ALERT_STATUSES: tuple[str, ...] = ("open", "acknowledged", "resolved")
+FIRE_ALERT_STATUS_OPEN = "open"
+
+# generation_policy_version reuses RISK_SCORING_POLICY_VERSION_MAX_LENGTH's
+# own length convention -- a separate constant, never shared, since this
+# is a distinct versioned-policy domain (see
+# app/services/alert_eligibility_policy.py's own
+# ALERT_ELIGIBILITY_POLICY_VERSION = "phase3c-v1").
+FIRE_ALERT_GENERATION_POLICY_VERSION_MAX_LENGTH = 50
+
+# alert_generation_worker_status (Phase 3C). A dedicated singleton-row
+# status table, never risk_evaluation_worker_status or
+# provider_sync_status -- alert generation is its own separate pipeline,
+# deliberately decoupled from the risk-evaluation transaction so a
+# persisted evaluation can always be retried later if alert creation
+# fails (approved Phase 3C architecture decision 1).
+ALERT_GENERATION_WORKER_NAME_MAX_LENGTH = 50
+ALERT_GENERATION_WORKER_NAME = "alert_generation"
+ALERT_GENERATION_WORKER_STATUS_MAX_LENGTH = 20
+ALERT_GENERATION_WORKER_STATUSES: tuple[str, ...] = (
+    "never_run",
+    "success",
+    "partial_failure",
+    "failed",
+)
+
+# Stale-claim recovery threshold for alert_generation_worker_status,
+# mirroring RISK_EVALUATION_STALE_THRESHOLD_MULTIPLIER/_MINIMUM_MINUTES
+# above in formula only -- a separate constant pair, never shared.
+ALERT_GENERATION_STALE_THRESHOLD_MULTIPLIER = 3
+ALERT_GENERATION_STALE_THRESHOLD_MINIMUM_MINUTES = 60
