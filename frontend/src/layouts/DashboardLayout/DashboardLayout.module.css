@@ -12,17 +12,6 @@
   padding: 22px;
 }
 
-.saveNotice {
-  margin-bottom: 16px;
-  background: var(--primary-soft);
-  border: 1px solid #bfe0d2;
-  color: var(--primary-dark);
-  border-radius: 13px;
-  padding: 11px 14px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
 .stateBox {
   background: var(--surface);
   border: 1px solid var(--line);

@@ -3,15 +3,16 @@ import { useNavigate } from "react-router-dom";
 
 import { ApiError } from "../../api/client";
 import { getOperationalDashboard, type OperationalDashboard, type WorkerStatusSummary } from "../../api/operationalDashboard";
+import { useAuth } from "../../auth/AuthContext";
 import { AppSidebar } from "../../components/AppSidebar/AppSidebar";
 import { IconRefresh } from "../../components/icons/Icons";
-import { MonitoringZoneModal } from "../../components/MonitoringZoneModal/MonitoringZoneModal";
 import { SummaryCard } from "../../components/SummaryCard/SummaryCard";
 import { TopHeader } from "../../components/TopHeader/TopHeader";
-import { mockPilotArea, type SavedZone } from "../../mocks/mockDashboardData";
+import { mockPilotArea } from "../../mocks/mockDashboardData";
 import { useAlertNotifications } from "../../notifications/AlertNotificationContext";
 import { SeverityPill, StatusPill } from "../../pages/Alerts/AlertListPage";
 import { STATUS_LABELS_TH } from "../../pages/Alerts/fireAlertPresentation";
+import { canAccessMonitoring } from "../../pages/MonitoringAreas/monitoringPresentation";
 import { formatBangkok } from "../../utils/dateTime";
 import styles from "./DashboardLayout.module.css";
 
@@ -36,20 +37,20 @@ const WORKER_STATUS_LABELS_TH: Record<string, string> = {
 /** Real operational dashboard (Phase 4C) -- replaces the Phase 4A mock
  * hotspot/event/map workspace with the committed GET /api/operations/
  * dashboard response. The authenticated shell (AppSidebar, TopHeader,
- * the monitoring-zone creation modal, and this layout's own grid) is
- * otherwise unchanged from Phase 4A -- monitoring-zone creation remains
- * its own, separate, still-mock feature outside Phase 4C's scope. There
- * is exactly one data fetch effect here and no timer of any kind --
- * refreshing happens only on mount, on invalidationVersion changing
- * (Phase 4B's poller detected new fire_alert data), or the manual
- * refresh button in TopHeader. */
+ * and this layout's own grid) is otherwise unchanged from Phase 4A.
+ * Monitoring-zone creation now lives on its own real, backend-backed
+ * pages (Phase 4D, /monitoring-areas) -- the mock zone-creation modal
+ * this layout used to open has been removed entirely. There is exactly
+ * one data fetch effect here and no timer of any kind -- refreshing
+ * happens only on mount, on invalidationVersion changing (Phase 4B's
+ * poller detected new fire_alert data), or the manual refresh button in
+ * TopHeader. */
 export function DashboardLayout() {
   const navigate = useNavigate();
   const { invalidationVersion, markSeenThroughForClick } = useAlertNotifications();
+  const { user } = useAuth();
 
   const [isSidebarOpen, setSidebarOpen] = useState(false);
-  const [isZoneModalOpen, setZoneModalOpen] = useState(false);
-  const [zoneSavedMessage, setZoneSavedMessage] = useState<string | null>(null);
 
   const [dashboard, setDashboard] = useState<OperationalDashboard | null>(null);
   const [isLoading, setLoading] = useState(true);
@@ -90,36 +91,20 @@ export function DashboardLayout() {
     navigate(`/alerts/${alertId}`);
   }
 
-  function handleSaveZone(zone: SavedZone) {
-    setZoneModalOpen(false);
-    setZoneSavedMessage(`บันทึกเขต "${zone.name}" (${zone.type}) เรียบร้อยแล้ว — ข้อมูลสาธิต`);
-  }
-
   return (
     <div className={styles.app}>
-      <AppSidebar
-        isOpen={isSidebarOpen}
-        activeNavId="overview"
-        onNavSelect={(id) => {
-          if (id === "zones") {
-            setZoneModalOpen(true);
-          }
-        }}
-        pilotAreaTh={mockPilotArea.th}
-      />
+      <AppSidebar isOpen={isSidebarOpen} activeNavId="overview" onNavSelect={() => undefined} pilotAreaTh={mockPilotArea.th} />
 
       <div className={styles.main}>
         <TopHeader
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onRefresh={() => setReloadToken((token) => token + 1)}
-          onOpenZoneModal={() => setZoneModalOpen(true)}
+          canManageMonitoringAreas={user !== null && canAccessMonitoring(user.role)}
           pilotAreaTh={mockPilotArea.th}
           pilotAreaEn={mockPilotArea.en}
         />
 
         <section className={styles.content}>
-          {zoneSavedMessage && <div className={styles.saveNotice}>{zoneSavedMessage}</div>}
-
           {isLoading && !dashboard && (
             <div className={styles.stateBox} role="status" aria-live="polite">
               กำลังโหลดข้อมูลแดชบอร์ด…
@@ -209,8 +194,6 @@ export function DashboardLayout() {
           )}
         </section>
       </div>
-
-      <MonitoringZoneModal isOpen={isZoneModalOpen} onClose={() => setZoneModalOpen(false)} onSave={handleSaveZone} />
     </div>
   );
 }

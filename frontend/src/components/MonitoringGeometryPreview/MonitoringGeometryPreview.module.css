@@ -1,0 +1,21 @@
+.mapWrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  height: 260px;
+}
+
+.map {
+  height: 100%;
+  width: 100%;
+}
+
+.unavailable {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  color: var(--muted);
+  padding: 16px;
+  font-size: 13px;
+  text-align: center;
+}

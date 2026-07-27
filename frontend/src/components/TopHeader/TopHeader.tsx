@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 import { NotificationBell } from "../NotificationBell/NotificationBell";
 import { IconMenu, IconPlus, IconRefresh } from "../icons/Icons";
 import styles from "./TopHeader.module.css";
@@ -5,7 +7,10 @@ import styles from "./TopHeader.module.css";
 interface TopHeaderProps {
   onToggleSidebar: () => void;
   onRefresh: () => void;
-  onOpenZoneModal: () => void;
+  /** Only rendered for roles the committed monitoring-area/zone API
+   * actually allows (see monitoringPresentation.ts's canAccessMonitoring)
+   * -- omitted entirely for a role that would only ever receive a 403. */
+  canManageMonitoringAreas: boolean;
   pilotAreaTh: string;
   pilotAreaEn: string;
 }
@@ -13,7 +18,7 @@ interface TopHeaderProps {
 export function TopHeader({
   onToggleSidebar,
   onRefresh,
-  onOpenZoneModal,
+  canManageMonitoringAreas,
   pilotAreaTh,
   pilotAreaEn,
 }: TopHeaderProps) {
@@ -37,10 +42,12 @@ export function TopHeader({
           <IconRefresh className={styles.buttonIcon} />
           อัปเดตข้อมูล
         </button>
-        <button type="button" className={styles.primaryButton} onClick={onOpenZoneModal}>
-          <IconPlus className={styles.buttonIcon} />
-          เพิ่มเขตพื้นที่
-        </button>
+        {canManageMonitoringAreas && (
+          <Link to="/monitoring-areas" className={styles.primaryButton}>
+            <IconPlus className={styles.buttonIcon} />
+            เพิ่มเขตพื้นที่
+          </Link>
+        )}
       </div>
     </header>
   );

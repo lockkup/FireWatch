@@ -14,10 +14,11 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
-/** Generic confirmation dialog (Phase 4A), modeled on
- * MonitoringZoneModal's existing accessibility pattern (focus trap, Esc
- * to close, backdrop click to close) but with no feature-specific
- * content of its own -- used to confirm both acknowledge and resolve. */
+/** Generic confirmation dialog (Phase 4A) with a standard accessibility
+ * pattern (focus trap, Esc to close, backdrop click to close) but no
+ * feature-specific content of its own -- reused to confirm alert
+ * acknowledge/resolve (Phase 4A) and monitoring-area/zone deactivation
+ * (Phase 4D). */
 export function ConfirmDialog({
   isOpen,
   title,

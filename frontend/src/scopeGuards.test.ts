@@ -127,4 +127,50 @@ describe("Phase 4A scope guards", () => {
     ).map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("Phase 4D: the monitoring-area API module only calls the five committed endpoint paths", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/monitoringAreas.ts"))!;
+    expect(text).toContain("`/monitoring-areas");
+    expect(text).toContain("`/monitoring-areas/${monitoringAreaId}`");
+    expect(text).not.toMatch(/\/monitoring-zones/);
+    expect(text).not.toMatch(/\/area-types/);
+  });
+
+  it("Phase 4D: the monitoring-zone API module only calls the five committed endpoint paths", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/monitoringZones.ts"))!;
+    expect(text).toContain("/monitoring-zones");
+    expect(text).toContain("`/monitoring-zones/${zoneId}`");
+    expect(text).not.toMatch(/\/monitoring-areas["'`]/);
+  });
+
+  it("Phase 4D: the area-type API module is read-only (no create/update/delete) and never invented -- CRUD is out of scope", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/areaTypes.ts"))!;
+    expect(text).toContain("/area-types");
+    expect(text).not.toMatch(/method:\s*"POST"/);
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("Phase 4D: no source file still references the removed mock MonitoringZoneModal", () => {
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) => text.includes("MonitoringZoneModal")).map(
+      ([path]) => path,
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it("Phase 4D: monitoring pages schedule no timer-based polling of their own", () => {
+    const monitoringFiles = APPLICATION_SOURCE_FILES.filter(([path]) => path.includes("/Monitoring"));
+    expect(monitoringFiles.length).toBeGreaterThan(0);
+    for (const [path, text] of monitoringFiles) {
+      expect([path, text.includes("setInterval(")]).toEqual([path, false]);
+    }
+  });
+
+  it("Phase 4D: no new map/drawing library is introduced -- only the already-installed leaflet/react-leaflet", () => {
+    const forbidden = [/mapbox/i, /"ol"/, /openlayers/i, /cesium/i, /google\.maps/i, /turf/i];
+    const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(
+      ([path]) => path,
+    );
+    expect(offenders).toEqual([]);
+  });
 });

@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import { NavLink } from "react-router-dom";
 
+import { canAccessMonitoring } from "../../pages/MonitoringAreas/monitoringPresentation";
+import { useAuth } from "../../auth/AuthContext";
 import {
   IconBell,
   IconBrandFire,
@@ -29,7 +31,7 @@ const MAIN_NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "ภาพรวม", Icon: IconGrid },
   { id: "map", label: "แผนที่เฝ้าระวัง", Icon: IconLayers },
   { id: "events", label: "เหตุการณ์ไฟ", Icon: IconDocument },
-  { id: "zones", label: "จัดการเขตพื้นที่", Icon: IconZone },
+  { id: "zones", label: "จัดการเขตพื้นที่", Icon: IconZone, to: "/monitoring-areas" },
   { id: "history", label: "ประวัติจุดความร้อน", Icon: IconClock },
   { id: "alerts", label: "การแจ้งเตือน", Icon: IconBell },
   { id: "alert-center", label: "ศูนย์แจ้งเตือนไฟป่า", Icon: IconWarningTriangle, to: "/alerts" },
@@ -84,6 +86,15 @@ function NavButton({
 }
 
 export function AppSidebar({ isOpen, activeNavId, onNavSelect, pilotAreaTh }: AppSidebarProps) {
+  const { user } = useAuth();
+  // The "จัดการเขตพื้นที่" nav item links to the real Phase 4D monitoring
+  // pages, which the committed backend denies to field_officer/viewer at
+  // the API level (see monitoringPresentation.ts) -- hidden here for
+  // those roles rather than shown as a link that would only ever 403.
+  const visibleNavItems = MAIN_NAV_ITEMS.filter(
+    (item) => item.id !== "zones" || (user !== null && canAccessMonitoring(user.role)),
+  );
+
   return (
     <aside className={`${styles.sidebar} ${isOpen ? styles.open : ""}`}>
       <div className={styles.brand}>
@@ -98,7 +109,7 @@ export function AppSidebar({ isOpen, activeNavId, onNavSelect, pilotAreaTh }: Ap
 
       <div className={styles.navLabel}>เมนูหลัก</div>
       <nav className={styles.nav}>
-        {MAIN_NAV_ITEMS.map((item) => (
+        {visibleNavItems.map((item) => (
           <NavButton key={item.id} item={item} isActive={activeNavId === item.id} onSelect={onNavSelect} />
         ))}
       </nav>
