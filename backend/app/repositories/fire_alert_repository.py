@@ -1,7 +1,10 @@
+from datetime import datetime
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.constants import FIRE_ALERT_STATUS_ACKNOWLEDGED, FIRE_ALERT_STATUS_RESOLVED
 from app.models.fire_alert import FireAlert
 
 
@@ -19,14 +22,18 @@ class FireAlertDuplicateError(Exception):
 
 
 class FireAlertRepository:
-    """Persistence-only access to fire_alert (Phase 3C).
+    """Persistence-only access to fire_alert (Phase 3C generation;
+    Phase 3D query/lifecycle reads and mutations).
 
-    Deliberately contains no business logic: eligibility evaluation and
-    every transaction boundary (commit/rollback) belong to
-    FireAlertGenerationService, not here -- this class only ever adds/
-    flushes/reads, never commits or rolls back the outer transaction.
-    There is no update, delete, acknowledge, or resolve method of any
-    kind -- Phase 3C never mutates an already-created alert.
+    Deliberately contains no business logic: eligibility evaluation
+    (Phase 3C) and lifecycle-transition validation (Phase 3D) belong to
+    FireAlertGenerationService/FireAlertManagementService, not here --
+    this class only ever adds/flushes/reads, never commits or rolls back
+    the outer transaction. There is no delete, hard_delete, or generic
+    update/status-setter method of any kind -- mark_acknowledged() and
+    mark_resolved() below are the only two lifecycle-mutating methods,
+    each applying exactly the fields its own name implies, never an
+    arbitrary caller-supplied field set.
     """
 
     def __init__(self, db: Session) -> None:
@@ -67,3 +74,96 @@ class FireAlertRepository:
             # policy handles it.
             raise
         return alert
+
+    # ---- Phase 3D: read access for the query/lifecycle-management API ----
+
+    def get_by_id(self, alert_id: int) -> FireAlert | None:
+        """Plain, unlocked read for GET /fire-alerts/{alert_id} -- never
+        used ahead of a lifecycle mutation (see get_by_id_for_update()
+        below)."""
+        return self._db.scalar(select(FireAlert).where(FireAlert.alert_id == alert_id))
+
+    def get_by_id_for_update(self, alert_id: int) -> FireAlert | None:
+        """Row-locked read (SELECT ... FOR UPDATE) for every lifecycle
+        mutation (FireAlertManagementService.acknowledge()/resolve()) --
+        a concurrent transaction attempting this same locked read blocks
+        until this transaction commits or rolls back, then observes the
+        now-committed alert_status, instead of two concurrent
+        transactions both reading a stale status and both successfully
+        overwriting each other (a lost update, with two contradictory
+        audit rows). Exact same PK predicate as get_by_id() above, which
+        remains unlocked and is still used for every read-only GET.
+        Never commits or rolls back -- lock release is entirely the
+        caller's normal commit()/rollback()."""
+        return self._db.scalar(
+            select(FireAlert).where(FireAlert.alert_id == alert_id).with_for_update()
+        )
+
+    def list(
+        self,
+        *,
+        alert_status: str | None = None,
+        severity: str | None = None,
+        monitoring_area_id: int | None = None,
+        zone_id: int | None = None,
+        hotspot_id: int | None = None,
+        created_from: datetime | None = None,
+        created_to: datetime | None = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> list[FireAlert]:
+        """General-purpose listing for GET /fire-alerts (Phase 3D) --
+        every filter is optional and additive; omitting all of them
+        returns every alert, newest first. created_from/created_to are
+        both INCLUSIVE bounds on created_at. Deterministic ordering:
+        created_at DESC, alert_id DESC (a stable tiebreaker for rows
+        sharing the same created_at, e.g. two alerts generated in the
+        same batch)."""
+        stmt = select(FireAlert)
+        if alert_status is not None:
+            stmt = stmt.where(FireAlert.alert_status == alert_status)
+        if severity is not None:
+            stmt = stmt.where(FireAlert.severity == severity)
+        if monitoring_area_id is not None:
+            stmt = stmt.where(FireAlert.monitoring_area_id == monitoring_area_id)
+        if zone_id is not None:
+            stmt = stmt.where(FireAlert.zone_id == zone_id)
+        if hotspot_id is not None:
+            stmt = stmt.where(FireAlert.hotspot_id == hotspot_id)
+        if created_from is not None:
+            stmt = stmt.where(FireAlert.created_at >= created_from)
+        if created_to is not None:
+            stmt = stmt.where(FireAlert.created_at <= created_to)
+        stmt = (
+            stmt.order_by(FireAlert.created_at.desc(), FireAlert.alert_id.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        return list(self._db.scalars(stmt))
+
+    def mark_acknowledged(
+        self, alert: FireAlert, *, acknowledged_at: datetime, acknowledged_by: int
+    ) -> None:
+        """Applies exactly the three fields an acknowledge transition
+        changes -- alert_status, acknowledged_at, acknowledged_by.
+        updated_at advances via the model's own onupdate=func.now()
+        convention, never set explicitly here. The caller
+        (FireAlertManagementService.acknowledge()) has already validated
+        the transition is allowed before calling this method."""
+        alert.alert_status = FIRE_ALERT_STATUS_ACKNOWLEDGED
+        alert.acknowledged_at = acknowledged_at
+        alert.acknowledged_by = acknowledged_by
+        self._db.flush()
+
+    def mark_resolved(self, alert: FireAlert, *, resolved_at: datetime, resolved_by: int) -> None:
+        """Applies exactly the three fields a resolve transition changes
+        -- alert_status, resolved_at, resolved_by. Never touches
+        acknowledged_at/acknowledged_by -- a direct open->resolved
+        transition leaves both NULL, matching the approved Phase 3D
+        lifecycle policy. The caller
+        (FireAlertManagementService.resolve()) has already validated the
+        transition is allowed before calling this method."""
+        alert.alert_status = FIRE_ALERT_STATUS_RESOLVED
+        alert.resolved_at = resolved_at
+        alert.resolved_by = resolved_by
+        self._db.flush()

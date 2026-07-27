@@ -55,10 +55,21 @@ class FireAlert(Base):
 
     No raw message body, personal contact data, exception text, URL,
     credential, or notification destination is ever stored in any column
-    here -- only fixed, safe categorical/numeric/timestamp fields, and no
-    delete/update/acknowledge/resolve method exists anywhere in this
-    phase (alert_status is always written as "open" and never changed
-    again by any code in Phase 3C).
+    here -- only fixed, safe categorical/numeric/timestamp fields.
+
+    Phase 3D -- Fire Alert Query and Lifecycle Management API -- adds
+    acknowledged_at/acknowledged_by and resolved_at/resolved_by
+    (migration 0012_fire_alert_lifecycle) and the acknowledge()/resolve()
+    lifecycle mutations, exclusively through
+    FireAlertManagementService/FireAlertRepository.get_by_id_for_update()
+    -- never a generic update or delete method. acknowledged_by/
+    resolved_by reference app_user.user_id (this project's real user
+    table/PK -- see app/models/user.py), never a GUTS ESS identity of any
+    kind. The four CHECK constraints below enforce, at the database
+    layer, that each pairing is all-or-nothing and that each
+    alert_status value is accompanied by exactly the lifecycle fields
+    that status implies -- see migration 0012's docstring for the full
+    truth table this mirrors.
     """
 
     __tablename__ = "fire_alert"
@@ -80,9 +91,36 @@ class FireAlert(Base):
             f"risk_score >= {RISK_SCORE_MIN} AND risk_score <= {RISK_SCORE_MAX}",
             name="ck_fire_alert_risk_score_range",
         ),
+        CheckConstraint(
+            "(acknowledged_at IS NULL AND acknowledged_by IS NULL)"
+            " OR (acknowledged_at IS NOT NULL AND acknowledged_by IS NOT NULL)",
+            name="ck_fire_alert_acknowledged_pairing",
+        ),
+        CheckConstraint(
+            "(resolved_at IS NULL AND resolved_by IS NULL)"
+            " OR (resolved_at IS NOT NULL AND resolved_by IS NOT NULL)",
+            name="ck_fire_alert_resolved_pairing",
+        ),
+        CheckConstraint(
+            "(alert_status = 'open'"
+            " AND acknowledged_at IS NULL AND acknowledged_by IS NULL"
+            " AND resolved_at IS NULL AND resolved_by IS NULL)"
+            " OR (alert_status = 'acknowledged'"
+            " AND acknowledged_at IS NOT NULL AND acknowledged_by IS NOT NULL"
+            " AND resolved_at IS NULL AND resolved_by IS NULL)"
+            " OR (alert_status = 'resolved'"
+            " AND resolved_at IS NOT NULL AND resolved_by IS NOT NULL)",
+            name="ck_fire_alert_status_lifecycle_consistency",
+        ),
+        CheckConstraint(
+            "acknowledged_at IS NULL OR resolved_at IS NULL OR resolved_at >= acknowledged_at",
+            name="ck_fire_alert_resolved_after_acknowledged",
+        ),
         Index("ix_fire_alert_hotspot_id", "hotspot_id"),
         Index("ix_fire_alert_monitoring_area_id", "monitoring_area_id"),
         Index("ix_fire_alert_zone_id", "zone_id"),
+        Index("ix_fire_alert_alert_status", "alert_status"),
+        Index("ix_fire_alert_created_at_alert_id", "created_at", "alert_id"),
     )
 
     alert_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -122,4 +160,16 @@ class FireAlert(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    acknowledged_by: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("app_user.user_id", name="fk_fire_alert_acknowledged_by"),
+        nullable=True,
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("app_user.user_id", name="fk_fire_alert_resolved_by"),
+        nullable=True,
     )

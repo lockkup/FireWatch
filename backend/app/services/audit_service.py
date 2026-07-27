@@ -73,6 +73,15 @@ AUDIT_ACTION_BURN_PERMISSION_APPROVED = "burn_permission.approved"
 AUDIT_ACTION_BURN_PERMISSION_REVOKED = "burn_permission.revoked"
 AUDIT_ACTION_BURN_PERMISSION_CANCELLED = "burn_permission.cancelled"
 
+# Phase 3D -- Fire Alert Query and Lifecycle Management API. Only the
+# two lifecycle mutations are audited; successful GET reads (list/detail)
+# are never audited, matching the Phase 2.5/2.7B/2.9C1/2.9C2 convention
+# exactly. A failed acknowledge/resolve (invalid transition, not found,
+# or a persistence failure) never produces an audit row of any kind --
+# see app/services/fire_alert_management_service.py.
+AUDIT_ACTION_FIRE_ALERT_ACKNOWLEDGED = "fire_alert.acknowledged"
+AUDIT_ACTION_FIRE_ALERT_RESOLVED = "fire_alert.resolved"
+
 AUDIT_RESULT_SUCCESS = "success"
 AUDIT_RESULT_FAILURE = "failure"
 
@@ -84,6 +93,7 @@ RESOURCE_TYPE_MONITORING_AREA = "monitoring_area"
 RESOURCE_TYPE_MONITORING_ZONE = "monitoring_zone"
 RESOURCE_TYPE_PERMANENT_HEAT_SOURCE = "permanent_heat_source"
 RESOURCE_TYPE_BURN_PERMISSION = "burn_permission"
+RESOURCE_TYPE_FIRE_ALERT = "fire_alert"
 
 # A CLI script invocation (scripts/create_admin.py) has no HTTP
 # method/route of its own -- audit_log.http_method/route are NOT NULL, so

@@ -302,3 +302,18 @@ ALERT_GENERATION_WORKER_STATUSES: tuple[str, ...] = (
 # above in formula only -- a separate constant pair, never shared.
 ALERT_GENERATION_STALE_THRESHOLD_MULTIPLIER = 3
 ALERT_GENERATION_STALE_THRESHOLD_MINIMUM_MINUTES = 60
+
+# fire_alert lifecycle management (Phase 3D -- Fire Alert Query and
+# Lifecycle Management API). FIRE_ALERT_STATUSES above already defines
+# the full status vocabulary this transition matrix operates over; these
+# are the only three transitions FireAlertManagementService ever allows
+# -- see app/services/fire_alert_management_service.py.
+FIRE_ALERT_STATUS_ACKNOWLEDGED = "acknowledged"
+FIRE_ALERT_STATUS_RESOLVED = "resolved"
+FIRE_ALERT_ALLOWED_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        (FIRE_ALERT_STATUS_OPEN, FIRE_ALERT_STATUS_ACKNOWLEDGED),
+        (FIRE_ALERT_STATUS_OPEN, FIRE_ALERT_STATUS_RESOLVED),
+        (FIRE_ALERT_STATUS_ACKNOWLEDGED, FIRE_ALERT_STATUS_RESOLVED),
+    }
+)

@@ -32,6 +32,10 @@ def test_has_documented_columns():
         "generation_policy_version",
         "created_at",
         "updated_at",
+        "acknowledged_at",
+        "acknowledged_by",
+        "resolved_at",
+        "resolved_by",
     }
 
 
@@ -132,7 +136,48 @@ def test_check_constraints_present():
         "ck_fire_alert_severity_values",
         "ck_fire_alert_status_values",
         "ck_fire_alert_risk_score_range",
+        "ck_fire_alert_acknowledged_pairing",
+        "ck_fire_alert_resolved_pairing",
+        "ck_fire_alert_status_lifecycle_consistency",
+        "ck_fire_alert_resolved_after_acknowledged",
     }
+
+
+# ---- Phase 3D: lifecycle fields -----------------------------------------
+
+
+def test_lifecycle_columns_are_nullable():
+    table = FireAlert.__table__
+    for column_name in ("acknowledged_at", "acknowledged_by", "resolved_at", "resolved_by"):
+        assert table.c[column_name].nullable is True
+
+
+def test_acknowledged_pairing_check_mentions_both_columns():
+    checks = _check_constraints()
+    text = str(checks["ck_fire_alert_acknowledged_pairing"].sqltext)
+    assert "acknowledged_at" in text
+    assert "acknowledged_by" in text
+
+
+def test_resolved_pairing_check_mentions_both_columns():
+    checks = _check_constraints()
+    text = str(checks["ck_fire_alert_resolved_pairing"].sqltext)
+    assert "resolved_at" in text
+    assert "resolved_by" in text
+
+
+def test_status_lifecycle_consistency_check_covers_every_status():
+    checks = _check_constraints()
+    text = str(checks["ck_fire_alert_status_lifecycle_consistency"].sqltext)
+    for status in ("open", "acknowledged", "resolved"):
+        assert status in text
+
+
+def test_resolved_after_acknowledged_check_present():
+    checks = _check_constraints()
+    text = str(checks["ck_fire_alert_resolved_after_acknowledged"].sqltext)
+    assert "resolved_at" in text
+    assert "acknowledged_at" in text
 
 
 def test_alert_type_check_only_allows_fire_risk():
@@ -180,10 +225,12 @@ def test_foreign_key_targets():
         == "monitoring_area.monitoring_area_id"
     )
     assert fk_by_column["zone_id"].target_fullname == "monitoring_zone.zone_id"
+    assert fk_by_column["acknowledged_by"].target_fullname == "app_user.user_id"
+    assert fk_by_column["resolved_by"].target_fullname == "app_user.user_id"
 
 
-def test_exactly_four_foreign_keys():
-    assert len(FireAlert.__table__.foreign_keys) == 4
+def test_exactly_six_foreign_keys():
+    assert len(FireAlert.__table__.foreign_keys) == 6
 
 
 def test_no_foreign_key_has_explicit_ondelete():
@@ -200,6 +247,8 @@ def test_expected_indexes_present():
         "ix_fire_alert_hotspot_id",
         "ix_fire_alert_monitoring_area_id",
         "ix_fire_alert_zone_id",
+        "ix_fire_alert_alert_status",
+        "ix_fire_alert_created_at_alert_id",
     }
 
 
