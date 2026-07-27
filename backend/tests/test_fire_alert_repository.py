@@ -482,6 +482,15 @@ def test_repository_exposes_exactly_the_approved_public_methods():
         "list",
         "mark_acknowledged",
         "mark_resolved",
+        # Phase 4B: indexed aggregate reads for the notification summary
+        # (see tests/test_fire_alert_repository_notifications.py).
+        "count_unseen",
+        "count_active",
+        "count_open",
+        "count_critical_open",
+        "get_latest_alert_id",
+        "get_last_changed_at",
+        "list_after",
     }
 
 
@@ -498,7 +507,8 @@ def test_repository_uses_select_not_legacy_query():
 
     assert "db.query(" not in source
     assert ".query(" not in source
-    assert "from sqlalchemy import select" in source
+    assert "from sqlalchemy import" in source
+    assert "select" in source
     assert "self._db.scalar(" in source
 
 

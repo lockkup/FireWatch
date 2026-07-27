@@ -7,12 +7,22 @@ from app.api.deps import extract_audit_context, require_csrf, require_role
 from app.core.constants import FIRE_ALERT_SEVERITIES, FIRE_ALERT_STATUSES
 from app.core.database import get_db
 from app.models.user import AppUser
-from app.schemas.fire_alert import FireAlertDetailResponse, FireAlertResponse
+from app.schemas.fire_alert import (
+    FireAlertDetailResponse,
+    FireAlertResponse,
+    FireAlertSummaryResponse,
+    FireAlertUpdatesResponse,
+    MarkFireAlertsSeenRequest,
+)
 from app.services.fire_alert_management_service import (
     FireAlertManagementService,
     FireAlertNotFoundError,
     FireAlertPersistenceError,
     InvalidFireAlertTransitionError,
+)
+from app.services.fire_alert_notification_service import (
+    FireAlertNotificationPersistenceError,
+    FireAlertNotificationService,
 )
 
 router = APIRouter(prefix="/fire-alerts", tags=["fire-alerts"])
@@ -95,6 +105,49 @@ def list_fire_alerts(
         limit=limit,
     )
     return [FireAlertResponse.model_validate(alert) for alert in alerts]
+
+
+@router.get("/summary", response_model=FireAlertSummaryResponse)
+def get_fire_alert_summary(
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_READ_ROLES)),
+) -> FireAlertSummaryResponse:
+    service = FireAlertNotificationService(db)
+    summary = service.get_summary(user.user_id)
+    return FireAlertSummaryResponse.model_validate(summary)
+
+
+@router.get("/updates", response_model=FireAlertUpdatesResponse)
+def list_fire_alert_updates(
+    after_alert_id: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_READ_ROLES)),
+) -> FireAlertUpdatesResponse:
+    service = FireAlertNotificationService(db)
+    page = service.list_updates(user.user_id, after_alert_id=after_alert_id, limit=limit)
+    return FireAlertUpdatesResponse(
+        items=[FireAlertResponse.model_validate(alert) for alert in page.items],
+        next_after_alert_id=page.next_after_alert_id,
+        has_more=page.has_more,
+    )
+
+
+@router.post("/seen", response_model=FireAlertSummaryResponse)
+def mark_fire_alerts_seen(
+    payload: MarkFireAlertsSeenRequest,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_READ_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
+) -> FireAlertSummaryResponse:
+    service = FireAlertNotificationService(db)
+    try:
+        summary = service.mark_seen_through(user.user_id, through_alert_id=payload.through_alert_id)
+    except FireAlertNotFoundError as exc:
+        raise _not_found_error() from exc
+    except FireAlertNotificationPersistenceError as exc:
+        raise _persistence_error() from exc
+    return FireAlertSummaryResponse.model_validate(summary)
 
 
 @router.get("/{alert_id}", response_model=FireAlertDetailResponse)

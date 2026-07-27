@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../../api/client";
 import { listFireAlerts, type FireAlert, type FireAlertSeverity, type FireAlertStatus } from "../../api/fireAlerts";
 import { IconRefresh } from "../../components/icons/Icons";
+import { useAlertNotifications } from "../../notifications/AlertNotificationContext";
 import { bangkokLocalInputToUtcIso, formatBangkok, isCreatedRangeValid } from "../../utils/dateTime";
 import styles from "./AlertListPage.module.css";
 import { SEVERITY_FILTER_OPTIONS, SEVERITY_LABELS_TH, STATUS_FILTER_OPTIONS, STATUS_LABELS_TH } from "./fireAlertPresentation";
@@ -39,12 +40,20 @@ function parsePositiveInt(value: string): number | undefined {
 }
 
 export function AlertListPage() {
+  const navigate = useNavigate();
+  const { invalidationVersion, markSeenThroughForClick } = useAlertNotifications();
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [skip, setSkip] = useState(0);
   const [alerts, setAlerts] = useState<FireAlert[] | null>(null);
   const [isLoading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+
+  async function handleViewDetails(event: MouseEvent, alertId: number) {
+    event.preventDefault();
+    await markSeenThroughForClick(alertId);
+    navigate(`/alerts/${alertId}`);
+  }
 
   const createdFromIso = useMemo(
     () => bangkokLocalInputToUtcIso(filters.createdFromLocal),
@@ -113,7 +122,10 @@ export function AlertListPage() {
     const controller = new AbortController();
     load(controller.signal);
     return () => controller.abort();
-  }, [load, reloadToken]);
+    // invalidationVersion (Phase 4B): bumped by the alert-notification
+    // poller whenever it detects fire_alert data changed -- refetches
+    // this already-mounted page without any polling loop of its own.
+  }, [load, reloadToken, invalidationVersion]);
 
   const hasNextPage = (alerts?.length ?? 0) === PAGE_SIZE;
   const hasPrevPage = skip > 0;
@@ -265,7 +277,7 @@ export function AlertListPage() {
               </thead>
               <tbody>
                 {alerts.map((alert) => (
-                  <AlertRow key={alert.alert_id} alert={alert} />
+                  <AlertRow key={alert.alert_id} alert={alert} onViewDetails={handleViewDetails} />
                 ))}
               </tbody>
             </table>
@@ -273,7 +285,7 @@ export function AlertListPage() {
 
           <ul className={styles.cardList}>
             {alerts.map((alert) => (
-              <AlertCard key={alert.alert_id} alert={alert} />
+              <AlertCard key={alert.alert_id} alert={alert} onViewDetails={handleViewDetails} />
             ))}
           </ul>
 
@@ -301,7 +313,12 @@ export function AlertListPage() {
   );
 }
 
-function AlertRow({ alert }: { alert: FireAlert }) {
+interface AlertRowProps {
+  alert: FireAlert;
+  onViewDetails: (event: MouseEvent, alertId: number) => void;
+}
+
+function AlertRow({ alert, onViewDetails }: AlertRowProps) {
   return (
     <tr>
       <td>#{alert.alert_id}</td>
@@ -318,7 +335,11 @@ function AlertRow({ alert }: { alert: FireAlert }) {
       </td>
       <td>{formatBangkok(alert.created_at)}</td>
       <td>
-        <Link className={styles.detailLink} to={`/alerts/${alert.alert_id}`}>
+        <Link
+          className={styles.detailLink}
+          to={`/alerts/${alert.alert_id}`}
+          onClick={(event) => onViewDetails(event, alert.alert_id)}
+        >
           ดูรายละเอียด
         </Link>
       </td>
@@ -326,7 +347,7 @@ function AlertRow({ alert }: { alert: FireAlert }) {
   );
 }
 
-function AlertCard({ alert }: { alert: FireAlert }) {
+function AlertCard({ alert, onViewDetails }: AlertRowProps) {
   return (
     <li className={styles.card}>
       <div className={styles.cardHeader}>
@@ -352,7 +373,11 @@ function AlertCard({ alert }: { alert: FireAlert }) {
         <span className={styles.cardLabel}>เวลาที่บันทึก</span>
         <span>{formatBangkok(alert.created_at)}</span>
       </div>
-      <Link className={styles.cardDetailLink} to={`/alerts/${alert.alert_id}`}>
+      <Link
+        className={styles.cardDetailLink}
+        to={`/alerts/${alert.alert_id}`}
+        onClick={(event) => onViewDetails(event, alert.alert_id)}
+      >
         ดูรายละเอียด
       </Link>
     </li>

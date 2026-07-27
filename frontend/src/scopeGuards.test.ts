@@ -33,11 +33,40 @@ describe("Phase 4A scope guards", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("never uses setInterval-based polling or the browser Notification API", () => {
+  it("never uses setInterval anywhere, or the browser Notification API", () => {
     const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) =>
       /setInterval\(|new Notification\(|Notification\.requestPermission/.test(text),
     ).map(([path]) => path);
     expect(offenders).toEqual([]);
+  });
+
+  it("permits timer-based network polling only in the dedicated Phase 4B poller", () => {
+    // src/notifications/alertPollingLoop.ts is the one, single module
+    // allowed to schedule a network-fetching setTimeout (see its own
+    // module docstring). Any other file may still use setTimeout for
+    // ordinary, non-polling UI purposes (e.g. a toast auto-dismiss
+    // timer) -- what is forbidden elsewhere is a setTimeout callback
+    // that itself performs a network request.
+    const offenders = APPLICATION_SOURCE_FILES.filter(([path, text]) => {
+      if (path.endsWith("/notifications/alertPollingLoop.ts")) {
+        return false;
+      }
+      if (!/setTimeout\(/.test(text)) {
+        return false;
+      }
+      return /apiRequest\(|fetch\(|getFireAlertSummary\(|listFireAlertUpdates\(|markFireAlertsSeen\(|listFireAlerts\(|getFireAlert\(/.test(
+        text,
+      );
+    }).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("the dedicated Phase 4B poller is the only file with a recursive/rescheduling setTimeout", () => {
+    const [, pollerSource] = APPLICATION_SOURCE_FILES.find(([path]) =>
+      path.endsWith("/notifications/alertPollingLoop.ts"),
+    )!;
+    expect(pollerSource).toContain("setTimeout(");
+    expect(pollerSource).not.toContain("setInterval(");
   });
 
   it("never references LINE/SMTP/webhook/push/service-worker external-delivery integrations", () => {
@@ -54,6 +83,15 @@ describe("Phase 4A scope guards", () => {
     expect(text).toContain("`/fire-alerts/${alertId}`");
     expect(text).toContain("`/fire-alerts/${alertId}/acknowledge`");
     expect(text).toContain("`/fire-alerts/${alertId}/resolve`");
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("the fire alert notification API module only calls the three committed endpoints", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/fireAlertNotifications.ts"))!;
+    expect(text).toContain("/fire-alerts/summary");
+    expect(text).toContain("/fire-alerts/updates");
+    expect(text).toContain("/fire-alerts/seen");
     expect(text).not.toMatch(/method:\s*"PUT"/);
     expect(text).not.toMatch(/method:\s*"DELETE"/);
   });

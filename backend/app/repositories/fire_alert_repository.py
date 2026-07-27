@@ -1,11 +1,18 @@
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.constants import FIRE_ALERT_STATUS_ACKNOWLEDGED, FIRE_ALERT_STATUS_RESOLVED
+from app.core.constants import (
+    FIRE_ALERT_SEVERITY_CRITICAL,
+    FIRE_ALERT_STATUS_ACKNOWLEDGED,
+    FIRE_ALERT_STATUS_OPEN,
+    FIRE_ALERT_STATUS_RESOLVED,
+)
 from app.models.fire_alert import FireAlert
+
+_ACTIVE_STATUSES = (FIRE_ALERT_STATUS_OPEN, FIRE_ALERT_STATUS_ACKNOWLEDGED)
 
 
 class FireAlertDuplicateError(Exception):
@@ -99,6 +106,29 @@ class FireAlertRepository:
             select(FireAlert).where(FireAlert.alert_id == alert_id).with_for_update()
         )
 
+    # NOTE: list_after() is deliberately defined before list() below -- a
+    # `-> list[FireAlert]` return annotation written *after* a method
+    # named `list` is defined would resolve `list` against this class's
+    # own `list` method (shadowed in the class body's namespace at
+    # definition time), not the builtin, raising `TypeError: 'function'
+    # object is not subscriptable` (see the identical correction in
+    # monitoring_area_repository.py/monitoring_zone_repository.py).
+    def list_after(self, after_alert_id: int, *, limit: int) -> list[FireAlert]:
+        """Keyset-paginated read for GET /fire-alerts/updates -- strictly
+        alert_id > after_alert_id, ordered alert_id ASC, never OFFSET
+        (which could skip or repeat rows under concurrent inserts).
+        `limit` is exactly what the caller wants returned -- the
+        service layer (FireAlertNotificationService.list_updates())
+        decides whether to over-fetch by one row to detect has_more."""
+        return list(
+            self._db.scalars(
+                select(FireAlert)
+                .where(FireAlert.alert_id > after_alert_id)
+                .order_by(FireAlert.alert_id.asc())
+                .limit(limit)
+            )
+        )
+
     def list(
         self,
         *,
@@ -167,3 +197,46 @@ class FireAlertRepository:
         alert.resolved_at = resolved_at
         alert.resolved_by = resolved_by
         self._db.flush()
+
+    # ---- Phase 4B: indexed aggregate reads for the notification summary --
+    #
+    # Every method below is a single indexed aggregate query (COUNT/MAX)
+    # -- never a full table scan into Python. alert_status and alert_id
+    # both have a dedicated index (see app/models/fire_alert.py), and
+    # created_at/updated_at columns are indexed via
+    # ix_fire_alert_created_at_alert_id.
+
+    def count_unseen(self, after_alert_id: int | None) -> int:
+        """Every unresolved alert with alert_id > after_alert_id -- or,
+        when after_alert_id is None (a user who has never marked
+        anything seen), every unresolved alert regardless of id."""
+        stmt = select(func.count()).select_from(FireAlert).where(
+            FireAlert.alert_status != FIRE_ALERT_STATUS_RESOLVED
+        )
+        if after_alert_id is not None:
+            stmt = stmt.where(FireAlert.alert_id > after_alert_id)
+        return self._db.scalar(stmt) or 0
+
+    def count_active(self) -> int:
+        return self._db.scalar(
+            select(func.count()).select_from(FireAlert).where(FireAlert.alert_status.in_(_ACTIVE_STATUSES))
+        ) or 0
+
+    def count_open(self) -> int:
+        return self._db.scalar(
+            select(func.count()).select_from(FireAlert).where(FireAlert.alert_status == FIRE_ALERT_STATUS_OPEN)
+        ) or 0
+
+    def count_critical_open(self) -> int:
+        return self._db.scalar(
+            select(func.count())
+            .select_from(FireAlert)
+            .where(FireAlert.alert_status == FIRE_ALERT_STATUS_OPEN)
+            .where(FireAlert.severity == FIRE_ALERT_SEVERITY_CRITICAL)
+        ) or 0
+
+    def get_latest_alert_id(self) -> int | None:
+        return self._db.scalar(select(func.max(FireAlert.alert_id)))
+
+    def get_last_changed_at(self) -> datetime | None:
+        return self._db.scalar(select(func.max(FireAlert.updated_at)))

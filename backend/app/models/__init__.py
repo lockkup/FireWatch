@@ -3,6 +3,7 @@ from app.models.area_type import AreaType
 from app.models.audit_log import AuditLog
 from app.models.burn_permission import BurnPermission
 from app.models.fire_alert import FireAlert
+from app.models.fire_alert_user_state import FireAlertUserState
 from app.models.hotspot_ingestion_run import HotspotIngestionRun
 from app.models.hotspot_risk_evaluation import HotspotRiskEvaluation
 from app.models.monitoring_area import MonitoringArea
@@ -22,6 +23,7 @@ __all__ = [
     "AuditLog",
     "BurnPermission",
     "FireAlert",
+    "FireAlertUserState",
     "HotspotIngestionRun",
     "HotspotRiskEvaluation",
     "MonitoringArea",

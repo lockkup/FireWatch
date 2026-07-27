@@ -650,7 +650,10 @@ def test_no_reopen_or_notification_route():
         assert "notification" not in path
 
 
-def test_exactly_four_fire_alert_routes():
+def test_exactly_the_approved_fire_alert_routes():
+    # Phase 3D's original four routes plus Phase 4B's three read-only/
+    # seen-mutation notification routes (summary/updates/seen) -- no
+    # create/update/delete Alert route was ever added.
     fire_alert_route_method_pairs = set()
     for route in app.routes:
         path = getattr(route, "path", "")
@@ -665,6 +668,9 @@ def test_exactly_four_fire_alert_routes():
         ("/api/fire-alerts/{alert_id}", "GET"),
         ("/api/fire-alerts/{alert_id}/acknowledge", "POST"),
         ("/api/fire-alerts/{alert_id}/resolve", "POST"),
+        ("/api/fire-alerts/summary", "GET"),
+        ("/api/fire-alerts/updates", "GET"),
+        ("/api/fire-alerts/seen", "POST"),
     }
 
 

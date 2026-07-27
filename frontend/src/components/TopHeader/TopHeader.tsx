@@ -1,3 +1,4 @@
+import { NotificationBell } from "../NotificationBell/NotificationBell";
 import { IconMenu, IconPlus, IconRefresh } from "../icons/Icons";
 import styles from "./TopHeader.module.css";
 
@@ -31,6 +32,7 @@ export function TopHeader({
       </div>
 
       <div className={styles.actions}>
+        <NotificationBell />
         <button type="button" className={styles.secondaryButton} onClick={onRefresh}>
           <IconRefresh className={styles.buttonIcon} />
           อัปเดตข้อมูล

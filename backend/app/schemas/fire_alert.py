@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 # Phase 3D -- Fire Alert Query and Lifecycle Management API.
 #
@@ -62,3 +62,38 @@ class FireAlertDetailResponse(FireAlertResponse):
     always created from a real, already-persisted hotspot)."""
 
     context: FireAlertContext | None = None
+
+
+# ---- Phase 4B: Web Alert Polling and Notification Center -------------------
+#
+# All three schemas below expose only aggregate counts, ids, and
+# timestamps already safe under the Phase 3D FireAlertResponse contract
+# -- never per-user identity beyond the caller's own state (there is no
+# endpoint anywhere that accepts or returns another user's
+# last_seen_alert_id).
+
+
+class FireAlertSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    unseen_count: int
+    active_count: int
+    open_count: int
+    critical_open_count: int
+    latest_alert_id: int | None
+    last_changed_at: datetime | None
+    last_seen_alert_id: int | None
+
+
+class FireAlertUpdatesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[FireAlertResponse]
+    next_after_alert_id: int
+    has_more: bool
+
+
+class MarkFireAlertsSeenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    through_alert_id: int = Field(gt=0)

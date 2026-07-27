@@ -7,7 +7,9 @@ import type { Role } from "../../api/auth";
 import { ApiError } from "../../api/client";
 import * as fireAlertsApi from "../../api/fireAlerts";
 import type { FireAlertDetail } from "../../api/fireAlerts";
+import * as fireAlertNotificationsApi from "../../api/fireAlertNotifications";
 import { AuthProvider } from "../../auth/AuthContext";
+import { AlertNotificationProvider } from "../../notifications/AlertNotificationContext";
 import { AlertDetailPage } from "./AlertDetailPage";
 
 vi.mock("../../api/auth");
@@ -20,8 +22,10 @@ vi.mock("../../api/fireAlerts", async () => {
     resolveFireAlert: vi.fn(),
   };
 });
+vi.mock("../../api/fireAlertNotifications");
 
 const mockedAuthApi = vi.mocked(authApi);
+const mockedNotificationsApi = vi.mocked(fireAlertNotificationsApi);
 const mockedGetFireAlert = vi.mocked(fireAlertsApi.getFireAlert);
 const mockedAcknowledge = vi.mocked(fireAlertsApi.acknowledgeFireAlert);
 const mockedResolve = vi.mocked(fireAlertsApi.resolveFireAlert);
@@ -62,10 +66,12 @@ function renderDetail(role: Role = "operator") {
   return render(
     <MemoryRouter initialEntries={["/alerts/7"]}>
       <AuthProvider>
-        <Routes>
-          <Route path="/alerts" element={<div>รายการแจ้งเตือน</div>} />
-          <Route path="/alerts/:alertId" element={<AlertDetailPage />} />
-        </Routes>
+        <AlertNotificationProvider>
+          <Routes>
+            <Route path="/alerts" element={<div>รายการแจ้งเตือน</div>} />
+            <Route path="/alerts/:alertId" element={<AlertDetailPage />} />
+          </Routes>
+        </AlertNotificationProvider>
       </AuthProvider>
     </MemoryRouter>,
   );
@@ -76,6 +82,21 @@ beforeEach(() => {
   mockedAcknowledge.mockReset();
   mockedResolve.mockReset();
   mockedAuthApi.fetchCurrentUser.mockReset();
+  mockedNotificationsApi.getFireAlertSummary.mockReset().mockResolvedValue({
+    unseen_count: 0,
+    active_count: 0,
+    open_count: 0,
+    critical_open_count: 0,
+    latest_alert_id: null,
+    last_changed_at: null,
+    last_seen_alert_id: null,
+  });
+  mockedNotificationsApi.listFireAlertUpdates.mockReset().mockResolvedValue({
+    items: [],
+    next_after_alert_id: 0,
+    has_more: false,
+  });
+  mockedNotificationsApi.markFireAlertsSeen.mockReset();
 });
 
 describe("AlertDetailPage -- rendering", () => {
@@ -319,4 +340,24 @@ describe("AlertDetailPage -- mutation UX", () => {
 
     await waitFor(() => expect(screen.getByText("เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง")).toBeInTheDocument());
   });
+});
+
+describe("AlertDetailPage -- notification integration", () => {
+  it("refreshes the notification summary immediately after a successful acknowledge", async () => {
+    mockedGetFireAlert
+      .mockResolvedValueOnce(detail({ alert_status: "open" }))
+      .mockResolvedValueOnce(detail({ alert_status: "acknowledged", acknowledged_at: "2026-07-27T02:00:00", acknowledged_by: 9 }));
+    mockedAcknowledge.mockResolvedValue({ ...detail({ alert_status: "acknowledged" }) });
+    renderDetail("operator");
+    await waitFor(() => expect(screen.getByText("การแจ้งเตือน #7")).toBeInTheDocument());
+    const summaryCallsBefore = mockedNotificationsApi.getFireAlertSummary.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "รับทราบการแจ้งเตือน" }));
+    fireEvent.click(screen.getByRole("button", { name: "รับทราบ" }));
+
+    await waitFor(() =>
+      expect(mockedNotificationsApi.getFireAlertSummary.mock.calls.length).toBeGreaterThan(summaryCallsBefore),
+    );
+  });
+
 });

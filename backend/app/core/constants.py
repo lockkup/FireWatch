@@ -264,6 +264,7 @@ FIRE_ALERT_TYPE_FIRE_RISK = "fire_risk"
 
 FIRE_ALERT_SEVERITY_MAX_LENGTH = 20
 FIRE_ALERT_SEVERITIES: tuple[str, ...] = ("high", "critical")
+FIRE_ALERT_SEVERITY_CRITICAL = "critical"
 
 # alert_status's lifecycle vocabulary is intentionally broader than what
 # Phase 3C ever writes -- every alert this phase creates is "open"; no

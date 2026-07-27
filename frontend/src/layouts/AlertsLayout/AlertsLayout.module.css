@@ -8,8 +8,16 @@
   min-width: 0;
 }
 
-.mobileBar {
-  display: none;
+.topBar {
+  display: flex;
+  align-items: center;
+  padding: 14px 22px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.topBarSpacer {
+  flex: 1;
 }
 
 .content {
@@ -20,17 +28,19 @@
   .app {
     grid-template-columns: 1fr;
   }
+}
 
-  .mobileBar {
-    display: flex;
-    align-items: center;
-    padding: 14px 16px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--line);
+@media (min-width: 981px) {
+  .mobileMenuButton {
+    display: none;
   }
 }
 
 @media (max-width: 680px) {
+  .topBar {
+    padding: 12px 14px;
+  }
+
   .content {
     padding: 14px;
   }

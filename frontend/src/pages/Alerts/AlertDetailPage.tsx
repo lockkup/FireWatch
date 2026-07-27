@@ -10,6 +10,7 @@ import {
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { ConfirmDialog } from "../../components/ConfirmDialog/ConfirmDialog";
+import { useAlertNotifications } from "../../notifications/AlertNotificationContext";
 import { formatBangkok } from "../../utils/dateTime";
 import styles from "./AlertDetailPage.module.css";
 import { SeverityPill, StatusPill } from "./AlertListPage";
@@ -32,6 +33,7 @@ function isValidCoordinate(latitude: number, longitude: number): boolean {
 export function AlertDetailPage() {
   const { alertId } = useParams<{ alertId: string }>();
   const { user } = useAuth();
+  const { invalidationVersion, refreshSummaryNow } = useAlertNotifications();
   const numericAlertId = Number(alertId);
 
   const [alert, setAlert] = useState<FireAlertDetail | null>(null);
@@ -76,7 +78,10 @@ export function AlertDetailPage() {
     const controller = new AbortController();
     load(controller.signal);
     return () => controller.abort();
-  }, [load, numericAlertId]);
+    // invalidationVersion (Phase 4B): bumped by the alert-notification
+    // poller whenever it detects fire_alert data changed -- refetches
+    // this already-mounted page without any polling loop of its own.
+  }, [load, numericAlertId, invalidationVersion]);
 
   async function runAction(action: Exclude<PendingAction, null>) {
     if (isSubmitting) {
@@ -91,6 +96,9 @@ export function AlertDetailPage() {
       // server-confirmed detail (also refreshes the context projection,
       // which the mutation response does not include).
       load();
+      // Phase 4B: refresh the notification badge/dropdown immediately
+      // rather than waiting for the next scheduled poll.
+      refreshSummaryNow();
       setActionSuccessMessage(
         action === "acknowledge" ? "รับทราบการแจ้งเตือนเรียบร้อยแล้ว" : "ปิดเหตุการแจ้งเตือนเรียบร้อยแล้ว",
       );

@@ -1,18 +1,44 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as authApi from "../../api/auth";
 import * as fireAlertsApi from "../../api/fireAlerts";
 import type { FireAlert } from "../../api/fireAlerts";
 import { ApiError } from "../../api/client";
+import * as fireAlertNotificationsApi from "../../api/fireAlertNotifications";
+import { AuthProvider } from "../../auth/AuthContext";
+import { AlertNotificationProvider } from "../../notifications/AlertNotificationContext";
 import { AlertListPage } from "./AlertListPage";
 
 vi.mock("../../api/fireAlerts", async () => {
   const actual = await vi.importActual<typeof fireAlertsApi>("../../api/fireAlerts");
   return { ...actual, listFireAlerts: vi.fn() };
 });
+vi.mock("../../api/auth");
+vi.mock("../../api/fireAlertNotifications");
 
 const mockedListFireAlerts = vi.mocked(fireAlertsApi.listFireAlerts);
+const mockedAuthApi = vi.mocked(authApi);
+const mockedNotificationsApi = vi.mocked(fireAlertNotificationsApi);
+mockedAuthApi.fetchCurrentUser = vi.fn().mockResolvedValue({
+  user_id: 1,
+  username: "tester",
+  email: null,
+  role: "operator",
+});
+
+function defaultSummary() {
+  return {
+    unseen_count: 0,
+    active_count: 0,
+    open_count: 0,
+    critical_open_count: 0,
+    latest_alert_id: null,
+    last_changed_at: null,
+    last_seen_alert_id: null,
+  };
+}
 
 function alert(overrides: Partial<FireAlert> = {}): FireAlert {
   return {
@@ -38,14 +64,28 @@ function alert(overrides: Partial<FireAlert> = {}): FireAlert {
 
 function renderPage() {
   return render(
-    <MemoryRouter>
-      <AlertListPage />
+    <MemoryRouter initialEntries={["/alerts"]}>
+      <AuthProvider>
+        <AlertNotificationProvider>
+          <Routes>
+            <Route path="/alerts" element={<AlertListPage />} />
+            <Route path="/alerts/:alertId" element={<div>รายละเอียดการแจ้งเตือน</div>} />
+          </Routes>
+        </AlertNotificationProvider>
+      </AuthProvider>
     </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
   mockedListFireAlerts.mockReset();
+  mockedNotificationsApi.getFireAlertSummary.mockReset().mockResolvedValue(defaultSummary());
+  mockedNotificationsApi.listFireAlertUpdates.mockReset().mockResolvedValue({
+    items: [],
+    next_after_alert_id: 0,
+    has_more: false,
+  });
+  mockedNotificationsApi.markFireAlertsSeen.mockReset();
 });
 
 describe("AlertListPage", () => {
@@ -202,5 +242,28 @@ describe("AlertListPage", () => {
       expect(lastCall?.created_from).toBe("2026-07-27T01:00:00");
       expect(lastCall?.created_to).toBe("2026-07-27T13:00:00");
     });
+  });
+
+  it("clicking a row's detail link marks seen through that alert, then navigates", async () => {
+    mockedListFireAlerts.mockResolvedValue([alert({ alert_id: 9 })]);
+    mockedNotificationsApi.markFireAlertsSeen.mockResolvedValue({ ...defaultSummary(), last_seen_alert_id: 9 });
+    renderPage();
+    await waitFor(() => expect(screen.getAllByText("ดูรายละเอียด").length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getAllByText("ดูรายละเอียด")[0]);
+
+    await waitFor(() => expect(mockedNotificationsApi.markFireAlertsSeen).toHaveBeenCalledWith(9));
+    await waitFor(() => expect(screen.getByText("รายละเอียดการแจ้งเตือน")).toBeInTheDocument());
+  });
+
+  it("still navigates to the detail page even when marking seen fails", async () => {
+    mockedListFireAlerts.mockResolvedValue([alert({ alert_id: 9 })]);
+    mockedNotificationsApi.markFireAlertsSeen.mockRejectedValue(new Error("network error"));
+    renderPage();
+    await waitFor(() => expect(screen.getAllByText("ดูรายละเอียด").length).toBeGreaterThan(0));
+
+    fireEvent.click(screen.getAllByText("ดูรายละเอียด")[0]);
+
+    await waitFor(() => expect(screen.getByText("รายละเอียดการแจ้งเตือน")).toBeInTheDocument());
   });
 });
