@@ -69,6 +69,23 @@ describe("Phase 4A scope guards", () => {
     expect(pollerSource).not.toContain("setInterval(");
   });
 
+  it("Phase 4C's operational dashboard schedules no timer-based polling of its own", () => {
+    // The dashboard refreshes only on mount, on the Phase 4B poller's
+    // invalidationVersion changing, and on the manual refresh button --
+    // never its own setInterval/setTimeout.
+    const [, layoutSource] = APPLICATION_SOURCE_FILES.find(([path]) =>
+      path.endsWith("/layouts/DashboardLayout/DashboardLayout.tsx"),
+    )!;
+    expect(layoutSource).not.toContain("setInterval(");
+    expect(layoutSource).not.toContain("setTimeout(");
+
+    const [, apiModuleSource] = APPLICATION_SOURCE_FILES.find(([path]) =>
+      path.endsWith("/api/operationalDashboard.ts"),
+    )!;
+    expect(apiModuleSource).not.toContain("setInterval(");
+    expect(apiModuleSource).not.toContain("setTimeout(");
+  });
+
   it("never references LINE/SMTP/webhook/push/service-worker external-delivery integrations", () => {
     const forbidden = [/LINE_CHANNEL/, /line-notify/i, /smtp/i, /webhook/i, /push notification/i, /service-?worker/i];
     const offenders = APPLICATION_SOURCE_FILES.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(
@@ -92,6 +109,14 @@ describe("Phase 4A scope guards", () => {
     expect(text).toContain("/fire-alerts/summary");
     expect(text).toContain("/fire-alerts/updates");
     expect(text).toContain("/fire-alerts/seen");
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("the operational dashboard API module only calls the one committed endpoint", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/operationalDashboard.ts"))!;
+    expect(text).toContain("/operations/dashboard");
+    expect(text).not.toMatch(/method:\s*"POST"/);
     expect(text).not.toMatch(/method:\s*"PUT"/);
     expect(text).not.toMatch(/method:\s*"DELETE"/);
   });
