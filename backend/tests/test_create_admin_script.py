@@ -98,6 +98,21 @@ def test_script_never_prints_password_or_hash():
                 assert forbidden not in stripped
 
 
+def test_script_never_prints_the_raw_validation_error_object():
+    # A bare `print(exc)` (or str(exc)/repr(exc)/exc.errors()) on a
+    # pydantic ValidationError includes each rejected field's raw
+    # input_value -- for the password field that would print the
+    # submitted plaintext password to the terminal. Only the fixed,
+    # non-interpolated safe message may be printed here.
+    body = _function_body(_read_script_source(), "_prompt_for_new_admin")
+    assert "print(exc" not in body
+    assert "str(exc)" not in body
+    assert "repr(exc)" not in body
+    assert "exc.errors(" not in body
+    assert "traceback" not in body.lower()
+    assert "Invalid admin account input. Check the username and password requirements." in body
+
+
 def test_script_success_message_only_includes_username_and_user_id():
     body = _function_body(_read_script_source(), "create_admin")
     success_line = next(
@@ -207,3 +222,149 @@ def test_script_never_prints_the_audit_row():
         stripped = line.strip()
         if stripped.startswith("print("):
             assert "audit" not in stripped.lower()
+
+
+# ---- redaction behavior of the pure input-validation helper (Phase 4D1) ----
+#
+# Everything below actually loads scripts/create_admin.py as a module (via
+# importlib, not `python scripts/create_admin.py`) and calls only
+# `_prompt_for_new_admin()` with input()/getpass.getpass() monkeypatched to
+# fictional sentinel values. This is still consistent with the script's own
+# documented contract ("does not run anything on import -- only when
+# executed directly") and with
+# test_script_docstring_states_it_is_not_run_by_automated_tests above:
+# `_prompt_for_new_admin()` never opens a database connection, calls
+# assert_firewatch_database(), or touches app_user/audit_log -- only
+# `create_admin()` does that, and `create_admin()` is never called or
+# imported-and-executed here. All values below are fictional test
+# sentinels, never a real or previously-displayed credential.
+
+import importlib.util  # noqa: E402
+
+import pytest  # noqa: E402
+
+_SENTINEL_USERNAME = "sentinel_admin_4d1"
+_SENTINEL_SHORT_PASSWORD = "Sh0rt-Sntl!"  # 11 chars: one under the 12-char minimum, fictional
+_SENTINEL_VALID_PASSWORD = "Sentinel-Valid-Passphrase-4d1!"  # fictional, >=12 chars
+_SENTINEL_MISMATCH_A = "Sentinel-Mismatch-Alpha-4d1!"
+_SENTINEL_MISMATCH_B = "Sentinel-Mismatch-Bravo-4d1!"
+
+_SAFE_VALIDATION_MESSAGE = "Invalid admin account input. Check the username and password requirements."
+
+
+def _load_script_module():
+    spec = importlib.util.spec_from_file_location("_create_admin_script_under_test", SCRIPT_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_prompt(monkeypatch, module, *, username: str, password: str, confirm_password: str):
+    monkeypatch.setattr("builtins.input", lambda _prompt: username)
+    responses = iter([password, confirm_password])
+    monkeypatch.setattr(module.getpass, "getpass", lambda _prompt: next(responses))
+    return module._prompt_for_new_admin()
+
+
+def test_short_fictional_password_is_rejected(monkeypatch):
+    module = _load_script_module()
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_SHORT_PASSWORD,
+            confirm_password=_SENTINEL_SHORT_PASSWORD,
+        )
+    assert excinfo.value.code == 1
+
+
+def test_short_password_output_contains_only_the_safe_fixed_message(monkeypatch, capsys):
+    module = _load_script_module()
+    with pytest.raises(SystemExit):
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_SHORT_PASSWORD,
+            confirm_password=_SENTINEL_SHORT_PASSWORD,
+        )
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert _SAFE_VALIDATION_MESSAGE in combined
+
+
+def test_short_password_never_appears_in_captured_output(monkeypatch, capsys):
+    module = _load_script_module()
+    with pytest.raises(SystemExit):
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_SHORT_PASSWORD,
+            confirm_password=_SENTINEL_SHORT_PASSWORD,
+        )
+    combined = "".join(capsys.readouterr())
+    assert _SENTINEL_SHORT_PASSWORD not in combined
+
+
+def test_short_password_output_has_no_validation_error_internals(monkeypatch, capsys):
+    module = _load_script_module()
+    with pytest.raises(SystemExit):
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_SHORT_PASSWORD,
+            confirm_password=_SENTINEL_SHORT_PASSWORD,
+        )
+    combined = "".join(capsys.readouterr())
+    assert "input_value" not in combined
+    assert "ValidationError" not in combined
+    assert "Traceback" not in combined
+    assert "pydantic" not in combined.lower()
+
+
+def test_password_mismatch_is_still_safely_rejected(monkeypatch):
+    module = _load_script_module()
+    with pytest.raises(SystemExit) as excinfo:
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_MISMATCH_A,
+            confirm_password=_SENTINEL_MISMATCH_B,
+        )
+    assert excinfo.value.code == 1
+
+
+def test_password_mismatch_output_contains_neither_entered_password(monkeypatch, capsys):
+    module = _load_script_module()
+    with pytest.raises(SystemExit):
+        _run_prompt(
+            monkeypatch,
+            module,
+            username=_SENTINEL_USERNAME,
+            password=_SENTINEL_MISMATCH_A,
+            confirm_password=_SENTINEL_MISMATCH_B,
+        )
+    combined = "".join(capsys.readouterr())
+    assert _SENTINEL_MISMATCH_A not in combined
+    assert _SENTINEL_MISMATCH_B not in combined
+    assert "Passwords do not match" in combined
+
+
+def test_valid_fictional_input_still_reaches_the_account_creation_payload(monkeypatch, capsys):
+    module = _load_script_module()
+    payload = _run_prompt(
+        monkeypatch,
+        module,
+        username=_SENTINEL_USERNAME,
+        password=_SENTINEL_VALID_PASSWORD,
+        confirm_password=_SENTINEL_VALID_PASSWORD,
+    )
+    assert payload.username == _SENTINEL_USERNAME
+    assert payload.role == "admin"
+    combined = "".join(capsys.readouterr())
+    assert _SENTINEL_VALID_PASSWORD not in combined

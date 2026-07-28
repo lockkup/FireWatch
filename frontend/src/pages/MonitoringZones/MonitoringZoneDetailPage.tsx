@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
+import { type AreaType, listAreaTypes } from "../../api/areaTypes";
 import { ApiError } from "../../api/client";
 import { deactivateMonitoringZone, getMonitoringZone, type MonitoringZone } from "../../api/monitoringZones";
 import { useAuth } from "../../auth/AuthContext";
@@ -9,6 +10,29 @@ import { MonitoringGeometryPreview, type PreviewGeometry } from "../../component
 import { formatBangkok } from "../../utils/dateTime";
 import { canAccessMonitoring, GEOMETRY_TYPE_LABELS_TH } from "../MonitoringAreas/monitoringPresentation";
 import styles from "./MonitoringZoneDetailPage.module.css";
+
+const AREA_TYPE_MISSING_MESSAGE = "ไม่พบข้อมูลประเภทพื้นที่";
+const AREA_TYPE_LOAD_ERROR_MESSAGE = "ไม่สามารถโหลดข้อมูลประเภทพื้นที่ได้";
+
+type AreaTypeLookupState =
+  | { status: "loading" }
+  | { status: "found"; areaType: AreaType }
+  | { status: "missing" }
+  | { status: "error" };
+
+function areaTypeDisplayValue(state: AreaTypeLookupState, areaTypeId: number): string {
+  if (state.status === "loading") {
+    return "กำลังโหลดข้อมูลประเภทพื้นที่…";
+  }
+  if (state.status === "found") {
+    const inactiveSuffix = state.areaType.is_active ? "" : " (ปิดใช้งานแล้ว)";
+    return `${state.areaType.type_name} (${state.areaType.type_code})${inactiveSuffix}`;
+  }
+  if (state.status === "missing") {
+    return `${AREA_TYPE_MISSING_MESSAGE} (#${areaTypeId})`;
+  }
+  return `${AREA_TYPE_LOAD_ERROR_MESSAGE} (#${areaTypeId})`;
+}
 
 function safeErrorMessage(caught: unknown): string {
   if (caught instanceof ApiError) {
@@ -56,6 +80,8 @@ export function MonitoringZoneDetailPage() {
   const [isDeactivating, setDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
 
+  const [areaTypeState, setAreaTypeState] = useState<AreaTypeLookupState>({ status: "loading" });
+
   const load = useCallback(
     (signal?: AbortSignal) => {
       if (!Number.isInteger(numericZoneId) || numericZoneId <= 0) {
@@ -97,6 +123,31 @@ export function MonitoringZoneDetailPage() {
     load(controller.signal);
     return () => controller.abort();
   }, [isCheckingAuth, canManage, load]);
+
+  const zoneAreaTypeId = zone?.area_type_id;
+
+  useEffect(() => {
+    if (isCheckingAuth || !canManage || zoneAreaTypeId === undefined) {
+      return;
+    }
+    const controller = new AbortController();
+    setAreaTypeState({ status: "loading" });
+    // Mirrors MonitoringZoneFormPage's existing pattern: one bounded
+    // GET /area-types call (no per-field or per-render requests), then
+    // resolve the zone's area_type_id from the returned list.
+    listAreaTypes({ limit: 100 }, controller.signal)
+      .then((areaTypes) => {
+        const match = areaTypes.find((candidate) => candidate.area_type_id === zoneAreaTypeId);
+        setAreaTypeState(match ? { status: "found", areaType: match } : { status: "missing" });
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof DOMException && caught.name === "AbortError") {
+          return;
+        }
+        setAreaTypeState({ status: "error" });
+      });
+    return () => controller.abort();
+  }, [isCheckingAuth, canManage, zoneAreaTypeId]);
 
   async function handleConfirmDeactivate() {
     setDeactivating(true);
@@ -191,7 +242,7 @@ export function MonitoringZoneDetailPage() {
           <h2 className={styles.sectionTitle}>ข้อมูลเขตพื้นที่</h2>
           <div className={styles.infoGrid}>
             <Info label="พื้นที่เฝ้าระวัง" value={`#${zone.monitoring_area_id}`} />
-            <Info label="ประเภทพื้นที่" value={`#${zone.area_type_id}`} />
+            <Info label="ประเภทพื้นที่" value={areaTypeDisplayValue(areaTypeState, zone.area_type_id)} />
             <Info label="รูปแบบเขตพื้นที่" value={geometryLabel} />
             {zone.radius_meter !== null && <Info label="รัศมี (เมตร)" value={String(zone.radius_meter)} />}
             {zone.buffer_meter !== null && <Info label="ระยะกันชน (เมตร)" value={String(zone.buffer_meter)} />}

@@ -71,8 +71,11 @@ def _prompt_for_new_admin() -> AppUserCreate:
     try:
         return AppUserCreate(username=username, password=password, role="admin")
     except ValidationError as exc:
-        print("Invalid input:", file=sys.stderr)
-        print(exc, file=sys.stderr)
+        # Never print the exception object or its rendered form here --
+        # pydantic's ValidationError includes each field's rejected raw
+        # input, which for the password field would print the submitted
+        # plaintext password straight to the terminal.
+        print("Invalid admin account input. Check the username and password requirements.", file=sys.stderr)
         raise SystemExit(1) from exc
 
 
