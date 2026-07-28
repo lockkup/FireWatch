@@ -29,7 +29,7 @@ interface NavItem {
 
 const MAIN_NAV_ITEMS: NavItem[] = [
   { id: "overview", label: "ภาพรวม", Icon: IconGrid },
-  { id: "map", label: "แผนที่เฝ้าระวัง", Icon: IconLayers },
+  { id: "map", label: "แผนที่เฝ้าระวัง", Icon: IconLayers, to: "/map" },
   { id: "events", label: "เหตุการณ์ไฟ", Icon: IconDocument },
   { id: "zones", label: "จัดการเขตพื้นที่", Icon: IconZone, to: "/monitoring-areas" },
   { id: "history", label: "ประวัติจุดความร้อน", Icon: IconClock },

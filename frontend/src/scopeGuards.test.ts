@@ -173,4 +173,35 @@ describe("Phase 4A scope guards", () => {
     );
     expect(offenders).toEqual([]);
   });
+
+  it("Phase 4E: the operational map API module only calls the one committed endpoint, read-only", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/operationalMap.ts"))!;
+    expect(text).toContain("/operations/map");
+    expect(text).not.toMatch(/method:\s*"POST"/);
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("Phase 4E: the operations map page and view schedule no timer-based polling of their own", () => {
+    const mapFiles = APPLICATION_SOURCE_FILES.filter(([path]) => path.includes("/OperationsMap"));
+    expect(mapFiles.length).toBeGreaterThan(0);
+    for (const [path, text] of mapFiles) {
+      expect([path, text.includes("setInterval(")]).toEqual([path, false]);
+      expect([path, text.includes("setTimeout(")]).toEqual([path, false]);
+    }
+  });
+
+  it("Phase 4E: no Browser Notification/WebSocket/SSE/service-worker API is introduced by the operations map", () => {
+    const mapFiles = APPLICATION_SOURCE_FILES.filter(([path]) => path.includes("/OperationsMap"));
+    const forbidden = [/new Notification\(/, /Notification\.requestPermission/, /new WebSocket\(/, /EventSource\(/, /serviceWorker/i];
+    const offenders = mapFiles.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("Phase 4E: the operations map never recalculates a risk score or reruns classification", () => {
+    const mapFiles = APPLICATION_SOURCE_FILES.filter(([path]) => path.includes("/OperationsMap"));
+    const forbidden = [/computeRiskScore/i, /classifyRisk/i, /riskRuleEngine/i, /calculateScore/i];
+    const offenders = mapFiles.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
 });

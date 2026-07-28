@@ -528,9 +528,16 @@ def test_route_registered_exactly_once():
 
 
 def test_no_other_operations_routes_exist():
+    # Phase 4E adds GET /api/operations/map to this same router -- see
+    # tests/test_operational_map_endpoints.py's own
+    # test_no_other_operations_routes_exist_besides_dashboard_and_map for
+    # the up-to-date, exhaustive version of this assertion.
     all_operations_routes = [
         (getattr(route, "path", ""), tuple(sorted(getattr(route, "methods", set()) - {"HEAD"})))
         for route in app.routes
         if "operations" in getattr(route, "path", "")
     ]
-    assert all_operations_routes == [("/api/operations/dashboard", ("GET",))]
+    assert all_operations_routes == [
+        ("/api/operations/dashboard", ("GET",)),
+        ("/api/operations/map", ("GET",)),
+    ]

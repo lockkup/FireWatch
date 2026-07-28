@@ -15,6 +15,7 @@ import { MonitoringAreaFormPage } from "./pages/MonitoringAreas/MonitoringAreaFo
 import { MonitoringAreaListPage } from "./pages/MonitoringAreas/MonitoringAreaListPage";
 import { MonitoringZoneDetailPage } from "./pages/MonitoringZones/MonitoringZoneDetailPage";
 import { MonitoringZoneFormPage } from "./pages/MonitoringZones/MonitoringZoneFormPage";
+import { OperationsMapPage } from "./pages/OperationsMap/OperationsMapPage";
 
 export function App() {
   return (
@@ -25,6 +26,7 @@ export function App() {
 
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/map" element={<OperationsMapPage />} />
 
             <Route element={<AlertsLayout />}>
               <Route path="/alerts" element={<AlertListPage />} />
