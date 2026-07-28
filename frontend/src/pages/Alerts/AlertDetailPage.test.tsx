@@ -8,6 +8,7 @@ import { ApiError } from "../../api/client";
 import * as fireAlertsApi from "../../api/fireAlerts";
 import type { FireAlertDetail } from "../../api/fireAlerts";
 import * as fireAlertNotificationsApi from "../../api/fireAlertNotifications";
+import * as fireAlertVerificationsApi from "../../api/fireAlertVerifications";
 import { AuthProvider } from "../../auth/AuthContext";
 import { AlertNotificationProvider } from "../../notifications/AlertNotificationContext";
 import { AlertDetailPage } from "./AlertDetailPage";
@@ -23,12 +24,21 @@ vi.mock("../../api/fireAlerts", async () => {
   };
 });
 vi.mock("../../api/fireAlertNotifications");
+vi.mock("../../api/fireAlertVerifications", async () => {
+  const actual =
+    await vi.importActual<typeof fireAlertVerificationsApi>("../../api/fireAlertVerifications");
+  return {
+    ...actual,
+    listFireAlertVerifications: vi.fn(),
+  };
+});
 
 const mockedAuthApi = vi.mocked(authApi);
 const mockedNotificationsApi = vi.mocked(fireAlertNotificationsApi);
 const mockedGetFireAlert = vi.mocked(fireAlertsApi.getFireAlert);
 const mockedAcknowledge = vi.mocked(fireAlertsApi.acknowledgeFireAlert);
 const mockedResolve = vi.mocked(fireAlertsApi.resolveFireAlert);
+const mockedListVerifications = vi.mocked(fireAlertVerificationsApi.listFireAlertVerifications);
 
 function detail(overrides: Partial<FireAlertDetail> = {}): FireAlertDetail {
   return {
@@ -97,6 +107,7 @@ beforeEach(() => {
     has_more: false,
   });
   mockedNotificationsApi.markFireAlertsSeen.mockReset();
+  mockedListVerifications.mockReset().mockResolvedValue([]);
 });
 
 describe("AlertDetailPage -- rendering", () => {
@@ -360,4 +371,28 @@ describe("AlertDetailPage -- notification integration", () => {
     );
   });
 
+});
+
+describe("AlertDetailPage -- Phase 4F2 verification section regression", () => {
+  it("renders the verification section without disturbing acknowledge/resolve controls", async () => {
+    mockedGetFireAlert.mockResolvedValue(detail({ alert_status: "open" }));
+    renderDetail("operator");
+    await waitFor(() => expect(screen.getByText("การแจ้งเตือน #7")).toBeInTheDocument());
+
+    expect(screen.getByText("การตรวจสอบภาคสนาม")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "รับทราบการแจ้งเตือน" })).toBeInTheDocument();
+    expect(mockedListVerifications).toHaveBeenCalledWith(7, expect.any(Object));
+  });
+
+  it("submitting a verification never calls acknowledge/resolve, and acknowledging never calls a verification endpoint", async () => {
+    mockedGetFireAlert.mockResolvedValue(detail({ alert_status: "open" }));
+    renderDetail("operator");
+    await waitFor(() => expect(screen.getByText("การแจ้งเตือน #7")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "รับทราบการแจ้งเตือน" }));
+    fireEvent.click(screen.getByRole("button", { name: "รับทราบ" }));
+
+    await waitFor(() => expect(mockedAcknowledge).toHaveBeenCalledTimes(1));
+    expect(mockedResolve).not.toHaveBeenCalled();
+  });
 });

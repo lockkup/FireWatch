@@ -9,6 +9,7 @@ import {
 } from "../../api/fireAlerts";
 import { ApiError } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
+import { AlertVerificationSection } from "../../components/AlertVerification/AlertVerificationSection";
 import { ConfirmDialog } from "../../components/ConfirmDialog/ConfirmDialog";
 import { useAlertNotifications } from "../../notifications/AlertNotificationContext";
 import { formatBangkok } from "../../utils/dateTime";
@@ -257,6 +258,8 @@ export function AlertDetailPage() {
           <Info label="ปิดเหตุโดย (รหัสผู้ใช้)" value={alert.resolved_by ? `#${alert.resolved_by}` : "-"} />
         </div>
       </section>
+
+      <AlertVerificationSection alertId={alert.alert_id} role={user.role} />
 
       {(showAcknowledge || showResolve) && (
         <div className={styles.actions}>

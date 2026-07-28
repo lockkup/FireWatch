@@ -204,4 +204,66 @@ describe("Phase 4A scope guards", () => {
     const offenders = mapFiles.filter(([, text]) => forbidden.some((pattern) => pattern.test(text))).map(([path]) => path);
     expect(offenders).toEqual([]);
   });
+
+  it("Phase 4F2: the verification API module only calls the four committed endpoint paths, GET/POST only", () => {
+    const [, text] = APPLICATION_SOURCE_FILES.find(([path]) => path.endsWith("/api/fireAlertVerifications.ts"))!;
+    expect(text).toContain("`/fire-alerts/${alertId}/verifications`");
+    expect(text).toContain("`/fire-alerts/${alertId}/verifications/${verificationId}/approve`");
+    expect(text).toContain("`/fire-alerts/${alertId}/verifications/${verificationId}/reject`");
+    expect(text).not.toMatch(/method:\s*"PUT"/);
+    expect(text).not.toMatch(/method:\s*"DELETE"/);
+  });
+
+  it("Phase 4F2: no verification-workflow file calls fetch directly -- only the shared apiRequest client", () => {
+    const verificationFiles = APPLICATION_SOURCE_FILES.filter(
+      ([path]) => path.endsWith("/api/fireAlertVerifications.ts") || path.includes("/components/AlertVerification/"),
+    );
+    expect(verificationFiles.length).toBeGreaterThan(0);
+    const offenders = verificationFiles.filter(([, text]) => /\bfetch\(/.test(text)).map(([path]) => path);
+    expect(offenders).toEqual([]);
+  });
+
+  it("Phase 4F2: the verification workflow introduces no mock fallback, polling timer, WebSocket/SSE, Notification API, service worker, file/camera/geolocation input, or AI/risk logic", () => {
+    const verificationFiles = APPLICATION_SOURCE_FILES.filter(
+      ([path]) => path.endsWith("/api/fireAlertVerifications.ts") || path.includes("/components/AlertVerification/"),
+    );
+    const forbidden: RegExp[] = [
+      /\bmock/i,
+      /setInterval\(/,
+      /setTimeout\(/,
+      /new WebSocket\(/,
+      /EventSource\(/,
+      /new Notification\(/,
+      /Notification\.requestPermission/,
+      /serviceWorker/i,
+      /type=["']file["']/,
+      /getUserMedia/,
+      /navigator\.geolocation/,
+      /computeRiskScore|classifyRisk|riskRuleEngine|calculateScore/i,
+    ];
+    for (const [path, text] of verificationFiles) {
+      for (const pattern of forbidden) {
+        expect([path, pattern.source, pattern.test(text)]).toEqual([path, pattern.source, false]);
+      }
+    }
+  });
+
+  it("Phase 4F2: submitting/reviewing a verification never calls acknowledge/resolve or a hotspot/risk-evaluation endpoint", () => {
+    // Matches an actual request path template (e.g. `/fire-alerts/${alertId}/resolve`),
+    // not the word "resolve"/"acknowledge" appearing in an ordinary doc comment.
+    const verificationFiles = APPLICATION_SOURCE_FILES.filter(
+      ([path]) => path.endsWith("/api/fireAlertVerifications.ts") || path.includes("/components/AlertVerification/"),
+    );
+    const forbidden = [
+      /\$\{alertId\}\/acknowledge/,
+      /\$\{alertId\}\/resolve/,
+      /\/hotspots[`/"']/,
+      /\/risk-evaluations[`/"']/,
+    ];
+    for (const [path, text] of verificationFiles) {
+      for (const pattern of forbidden) {
+        expect([path, pattern.source, pattern.test(text)]).toEqual([path, pattern.source, false]);
+      }
+    }
+  });
 });
