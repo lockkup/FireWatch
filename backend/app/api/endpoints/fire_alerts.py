@@ -14,6 +14,13 @@ from app.schemas.fire_alert import (
     FireAlertUpdatesResponse,
     MarkFireAlertsSeenRequest,
 )
+from app.schemas.fire_alert_verification import (
+    FireAlertVerificationApproveRequest,
+    FireAlertVerificationRejectRequest,
+    FireAlertVerificationResponse,
+    FireAlertVerificationSubmitRequest,
+    build_verification_response,
+)
 from app.services.fire_alert_management_service import (
     FireAlertManagementService,
     FireAlertNotFoundError,
@@ -23,6 +30,13 @@ from app.services.fire_alert_management_service import (
 from app.services.fire_alert_notification_service import (
     FireAlertNotificationPersistenceError,
     FireAlertNotificationService,
+)
+from app.services.fire_alert_verification_service import (
+    FireAlertVerificationDuplicateActiveError,
+    FireAlertVerificationInvalidTransitionError,
+    FireAlertVerificationNotFoundError,
+    FireAlertVerificationPersistenceError,
+    FireAlertVerificationService,
 )
 
 router = APIRouter(prefix="/fire-alerts", tags=["fire-alerts"])
@@ -38,6 +52,17 @@ router = APIRouter(prefix="/fire-alerts", tags=["fire-alerts"])
 _READ_ROLES = ("admin", "operator", "field_officer", "viewer")
 _ACKNOWLEDGE_ROLES = ("admin", "operator", "field_officer")
 _RESOLVE_ROLES = ("admin", "operator")
+
+# Phase 4F1: verification history is readable by every authenticated
+# role, matching _READ_ROLES above exactly. Submitting a field
+# observation is allowed for admin/operator/field_officer (the same
+# three roles Phase 3D already trusts with acknowledge) but not viewer.
+# Reviewing (approve/reject) is restricted to admin/operator only,
+# matching _RESOLVE_ROLES exactly -- field_officer and viewer are both
+# denied. require_role()'s existing unconditional admin override still
+# applies to every one of these.
+_VERIFICATION_SUBMIT_ROLES = ("admin", "operator", "field_officer")
+_VERIFICATION_REVIEW_ROLES = ("admin", "operator")
 
 
 def _not_found_error() -> HTTPException:
@@ -57,6 +82,37 @@ def _persistence_error() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Fire alert service is temporarily unavailable.",
+    )
+
+
+def _verification_not_found_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND, detail="Fire alert verification not found."
+    )
+
+
+def _verification_duplicate_active_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="A pending or approved verification already exists for this alert.",
+    )
+
+
+def _verification_invalid_transition_error(
+    exc: FireAlertVerificationInvalidTransitionError,
+) -> HTTPException:
+    # current_status is always one of the three approved review-status
+    # labels -- never raw request data.
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"cannot review a verification with status '{exc.current_status}'.",
+    )
+
+
+def _verification_persistence_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Fire alert verification service is temporarily unavailable.",
     )
 
 
@@ -206,3 +262,124 @@ def resolve_fire_alert(
     except FireAlertPersistenceError as exc:
         raise _persistence_error() from exc
     return FireAlertResponse.model_validate(alert)
+
+
+# ---- Phase 4F1: Field Verification Backend Foundation ----------------------
+#
+# A verification is a human observation submitted against an existing
+# fire_alert row -- entirely separate from acknowledge()/resolve() above
+# (Phase 3D). Submitting/reviewing a verification never changes
+# fire_alert.alert_status and never touches hotspot/risk-evaluation data.
+
+
+@router.get("/{alert_id}/verifications", response_model=list[FireAlertVerificationResponse])
+def list_fire_alert_verifications(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_READ_ROLES)),
+) -> list[FireAlertVerificationResponse]:
+    service = FireAlertVerificationService(db)
+    try:
+        verifications = service.list_for_alert(alert_id)
+    except FireAlertNotFoundError as exc:
+        raise _not_found_error() from exc
+    return [build_verification_response(verification) for verification in verifications]
+
+
+@router.post(
+    "/{alert_id}/verifications",
+    response_model=FireAlertVerificationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def submit_fire_alert_verification(
+    alert_id: int,
+    payload: FireAlertVerificationSubmitRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_VERIFICATION_SUBMIT_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
+) -> FireAlertVerificationResponse:
+    service = FireAlertVerificationService(db)
+    try:
+        verification = service.submit(
+            alert_id,
+            outcome=payload.outcome,
+            observation_method=payload.observation_method,
+            observed_at_utc=payload.observed_at_utc,
+            verification_note=payload.verification_note,
+            actor=user,
+            audit_context=extract_audit_context(request),
+        )
+    except FireAlertNotFoundError as exc:
+        raise _not_found_error() from exc
+    except FireAlertVerificationDuplicateActiveError as exc:
+        raise _verification_duplicate_active_error() from exc
+    except FireAlertVerificationPersistenceError as exc:
+        raise _verification_persistence_error() from exc
+    return build_verification_response(verification)
+
+
+@router.post(
+    "/{alert_id}/verifications/{verification_id}/approve",
+    response_model=FireAlertVerificationResponse,
+)
+def approve_fire_alert_verification(
+    alert_id: int,
+    verification_id: int,
+    payload: FireAlertVerificationApproveRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_VERIFICATION_REVIEW_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
+) -> FireAlertVerificationResponse:
+    service = FireAlertVerificationService(db)
+    try:
+        verification = service.approve(
+            alert_id,
+            verification_id,
+            review_note=payload.review_note,
+            actor=user,
+            audit_context=extract_audit_context(request),
+        )
+    except FireAlertNotFoundError as exc:
+        raise _not_found_error() from exc
+    except FireAlertVerificationNotFoundError as exc:
+        raise _verification_not_found_error() from exc
+    except FireAlertVerificationInvalidTransitionError as exc:
+        raise _verification_invalid_transition_error(exc) from exc
+    except FireAlertVerificationPersistenceError as exc:
+        raise _verification_persistence_error() from exc
+    return build_verification_response(verification)
+
+
+@router.post(
+    "/{alert_id}/verifications/{verification_id}/reject",
+    response_model=FireAlertVerificationResponse,
+)
+def reject_fire_alert_verification(
+    alert_id: int,
+    verification_id: int,
+    payload: FireAlertVerificationRejectRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_VERIFICATION_REVIEW_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
+) -> FireAlertVerificationResponse:
+    service = FireAlertVerificationService(db)
+    try:
+        verification = service.reject(
+            alert_id,
+            verification_id,
+            review_note=payload.review_note,
+            actor=user,
+            audit_context=extract_audit_context(request),
+        )
+    except FireAlertNotFoundError as exc:
+        raise _not_found_error() from exc
+    except FireAlertVerificationNotFoundError as exc:
+        raise _verification_not_found_error() from exc
+    except FireAlertVerificationInvalidTransitionError as exc:
+        raise _verification_invalid_transition_error(exc) from exc
+    except FireAlertVerificationPersistenceError as exc:
+        raise _verification_persistence_error() from exc
+    return build_verification_response(verification)

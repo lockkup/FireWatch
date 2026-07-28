@@ -318,3 +318,57 @@ FIRE_ALERT_ALLOWED_TRANSITIONS: frozenset[tuple[str, str]] = frozenset(
         (FIRE_ALERT_STATUS_ACKNOWLEDGED, FIRE_ALERT_STATUS_RESOLVED),
     }
 )
+
+# Column length limits and allowed values for fire_alert_verification
+# (Phase 4F1 -- Field Verification Backend Foundation). A verification
+# is a human observation submitted against an existing fire_alert row --
+# deliberately its own table/domain, entirely separate from
+# fire_alert.alert_status and its Phase 3D acknowledge/resolve lifecycle
+# (see app/models/fire_alert_verification.py).
+FIRE_ALERT_VERIFICATION_OUTCOME_MAX_LENGTH = 30
+FIRE_ALERT_VERIFICATION_OUTCOMES: tuple[str, ...] = (
+    "confirmed_fire",
+    "no_fire",
+    "inconclusive",
+)
+FIRE_ALERT_VERIFICATION_OUTCOME_CONFIRMED_FIRE = "confirmed_fire"
+FIRE_ALERT_VERIFICATION_OUTCOME_NO_FIRE = "no_fire"
+FIRE_ALERT_VERIFICATION_OUTCOME_INCONCLUSIVE = "inconclusive"
+
+FIRE_ALERT_VERIFICATION_OBSERVATION_METHOD_MAX_LENGTH = 30
+FIRE_ALERT_VERIFICATION_OBSERVATION_METHODS: tuple[str, ...] = (
+    "field_visit",
+    "phone_report",
+    "remote_review",
+    "other",
+)
+
+# review_status's lifecycle: 'pending_review' is the only non-terminal
+# state -- FireAlertVerificationService never allows a transition out of
+# 'approved' or 'rejected' (both terminal). A rejected row is preserved
+# forever; a new submission is allowed afterward (a fresh row, never an
+# edit of the rejected one) -- see
+# app/services/fire_alert_verification_service.py.
+FIRE_ALERT_VERIFICATION_REVIEW_STATUS_MAX_LENGTH = 30
+FIRE_ALERT_VERIFICATION_REVIEW_STATUSES: tuple[str, ...] = (
+    "pending_review",
+    "approved",
+    "rejected",
+)
+FIRE_ALERT_VERIFICATION_REVIEW_STATUS_PENDING = "pending_review"
+FIRE_ALERT_VERIFICATION_REVIEW_STATUS_APPROVED = "approved"
+FIRE_ALERT_VERIFICATION_REVIEW_STATUS_REJECTED = "rejected"
+
+# Bounded free-text columns -- never an unbounded TEXT type, matching
+# this project's existing column-length convention. Neither column is
+# ever logged or included in audit metadata (Phase 4F1 section K).
+FIRE_ALERT_VERIFICATION_NOTE_MAX_LENGTH = 1000
+
+# Training-label eligibility is derived only from (review_status,
+# outcome) -- never persisted as its own column (Phase 4F1 section F:
+# "Do not persist redundant training-label state"). Exactly these two
+# combinations are eligible; every other combination (pending_review,
+# rejected, or approved + inconclusive) is not eligible and has a null
+# training_label -- see app/schemas/fire_alert_verification.py.
+FIRE_ALERT_VERIFICATION_TRAINING_LABEL_POSITIVE = "positive"
+FIRE_ALERT_VERIFICATION_TRAINING_LABEL_NEGATIVE = "negative"

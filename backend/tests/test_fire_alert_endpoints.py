@@ -651,9 +651,11 @@ def test_no_reopen_or_notification_route():
 
 
 def test_exactly_the_approved_fire_alert_routes():
-    # Phase 3D's original four routes plus Phase 4B's three read-only/
-    # seen-mutation notification routes (summary/updates/seen) -- no
-    # create/update/delete Alert route was ever added.
+    # Phase 3D's original four routes, Phase 4B's three read-only/
+    # seen-mutation notification routes (summary/updates/seen), and
+    # Phase 4F1's four field-verification routes (list/submit/approve/
+    # reject) -- no create/update/delete Alert route was ever added, and
+    # verification never gains its own acknowledge/resolve-style route.
     fire_alert_route_method_pairs = set()
     for route in app.routes:
         path = getattr(route, "path", "")
@@ -671,6 +673,10 @@ def test_exactly_the_approved_fire_alert_routes():
         ("/api/fire-alerts/summary", "GET"),
         ("/api/fire-alerts/updates", "GET"),
         ("/api/fire-alerts/seen", "POST"),
+        ("/api/fire-alerts/{alert_id}/verifications", "GET"),
+        ("/api/fire-alerts/{alert_id}/verifications", "POST"),
+        ("/api/fire-alerts/{alert_id}/verifications/{verification_id}/approve", "POST"),
+        ("/api/fire-alerts/{alert_id}/verifications/{verification_id}/reject", "POST"),
     }
 
 

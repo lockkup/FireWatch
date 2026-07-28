@@ -28,7 +28,7 @@ def _read(filename: str) -> str:
     return (VERSIONS_DIR / filename).read_text(encoding="utf-8")
 
 
-def test_exactly_thirteen_migration_files_exist():
+def test_exactly_fourteen_migration_files_exist():
     migration_files = sorted(p.name for p in VERSIONS_DIR.glob("*.py"))
     assert migration_files == [
         "0001_phase1_foundation.py",
@@ -44,19 +44,20 @@ def test_exactly_thirteen_migration_files_exist():
         "0011_fire_alert.py",
         "0012_fire_alert_lifecycle.py",
         "0013_fire_alert_user_state.py",
+        "0014_fire_alert_verification.py",
     ]
 
 
-def test_chain_has_exactly_thirteen_revisions():
+def test_chain_has_exactly_fourteen_revisions():
     script = _script_directory()
     revisions = list(script.walk_revisions())
-    assert len(revisions) == 13
+    assert len(revisions) == 14
 
 
 def test_chain_has_exactly_one_head():
     script = _script_directory()
     heads = script.get_heads()
-    assert heads == ["0013_fire_alert_user_state"]
+    assert heads == ["0014_fire_alert_verification"]
 
 
 def test_all_revision_identifiers_fit_alembic_version_column():
@@ -143,13 +144,20 @@ def test_revision_0013_points_to_revision_0012():
     assert revision.down_revision == "0012_fire_alert_lifecycle"
 
 
+def test_revision_0014_points_to_revision_0013():
+    script = _script_directory()
+    revision = script.get_revision("0014_fire_alert_verification")
+    assert revision.down_revision == "0013_fire_alert_user_state"
+
+
 def test_no_disconnected_or_branched_revisions():
     script = _script_directory()
     # A branched or disconnected chain would produce more than one head.
     assert len(script.get_heads()) == 1
-    # Walking from the head must reach all thirteen revisions in order.
+    # Walking from the head must reach all fourteen revisions in order.
     ordered = [rev.revision for rev in script.walk_revisions()]
     assert ordered == [
+        "0014_fire_alert_verification",
         "0013_fire_alert_user_state",
         "0012_fire_alert_lifecycle",
         "0011_fire_alert",
@@ -359,6 +367,30 @@ def test_phase11_and_phase12_migration_files_are_unchanged_by_phase13():
     phase12_source = _read("0012_fire_alert_lifecycle.py")
     assert "fire_alert_user_state" not in phase11_source
     assert "fire_alert_user_state" not in phase12_source
+
+
+def test_phase14_migration_creates_only_fire_alert_verification():
+    phase14_source = _read("0014_fire_alert_verification.py")
+    upgrade_start = phase14_source.index("def upgrade() -> None:")
+    downgrade_start = phase14_source.index("def downgrade() -> None:")
+    upgrade_body = phase14_source[upgrade_start:downgrade_start]
+    assert upgrade_body.count("op.create_table(") == 1
+    assert 'op.create_table(\n        "fire_alert_verification"' in upgrade_body
+    assert "op.add_column(" not in upgrade_body
+    assert "op.drop_column(" not in upgrade_body
+    assert "op.alter_column(" not in upgrade_body
+
+
+def test_phase11_through_phase13_migration_files_are_unchanged_by_phase14():
+    # fire_alert's own creation (0011), its lifecycle-field addition
+    # (0012), and fire_alert_user_state's creation (0013) are all left
+    # completely untouched by this later revision.
+    phase11_source = _read("0011_fire_alert.py")
+    phase12_source = _read("0012_fire_alert_lifecycle.py")
+    phase13_source = _read("0013_fire_alert_user_state.py")
+    assert "fire_alert_verification" not in phase11_source
+    assert "fire_alert_verification" not in phase12_source
+    assert "fire_alert_verification" not in phase13_source
 
 
 def test_phase3_migration_does_not_create_audit_log():
