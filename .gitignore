@@ -28,6 +28,10 @@ backend/app/ai/model_versions/*
 # are still tracked.
 data/training/*.csv
 
+# Generated dataset-readiness reports (Phase 5.2B1) -- never a real
+# report in version control.
+data/training/*.json
+
 # Editor/OS
 .vscode/
 .idea/
