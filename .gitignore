@@ -18,8 +18,10 @@ frontend/node_modules/
 frontend/dist/
 *.tsbuildinfo
 
-# AI models (large binaries, versioned separately)
-backend/app/ai/model_versions/*.joblib
+# AI models (large binaries, versioned separately) -- generated
+# model-version directories only; README.md stays tracked (Phase 5.2A).
+backend/app/ai/model_versions/*
+!backend/app/ai/model_versions/README.md
 
 # Generated AI training-dataset exports (Phase 5.1) -- never a real
 # dataset in version control; data/training/.gitkeep and data/README.md
