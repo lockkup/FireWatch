@@ -149,6 +149,7 @@ def _train_synthetic_artifact(tmp_path, *, model_version: str = "eval-test-v1") 
         "dataset_schema_version": DATASET_SCHEMA_VERSION,
         "classifier_class_order": result.classifier_class_order,
         "model_feature_columns": list(training_contract.FEATURE_COLUMNS),
+        "positive_class": training_contract.LABEL_POSITIVE,
         "dataset_sha256": dataset.dataset_sha256,
     }
     metrics = {"held_out_test_metrics": result.held_out_test_metrics}
@@ -240,6 +241,12 @@ def test_incompatible_dataset_schema_is_rejected(
 def test_incompatible_feature_contract_is_rejected(
     module, isolated_model_versions_root, isolated_dataset_repo_root, tmp_path, capsys
 ):
+    # Phase 5.3A1 hardened app.ai.model_loader.load_model_artifact() to
+    # itself enforce model_feature_columns == FEATURE_COLUMNS -- a
+    # tampered manifest is now rejected at load time (ArtifactIntegrityError,
+    # surfaced here as "Failed to load model artifact: ..."), before
+    # this CLI's own (now-redundant, still-harmless) feature-contract
+    # re-check would ever run.
     _train_synthetic_artifact(tmp_path)
 
     manifest_path = isolated_model_versions_root / "eval-test-v1" / "manifest.json"
@@ -254,7 +261,8 @@ def test_incompatible_feature_contract_is_rejected(
 
     assert exit_code == 1
     captured = capsys.readouterr()
-    assert "Feature-contract mismatch" in captured.err
+    assert "Failed to load model artifact" in captured.err
+    assert "model_feature_columns" in captured.err
 
 
 def test_unknown_categorical_value_in_evaluation_dataset_is_handled(
