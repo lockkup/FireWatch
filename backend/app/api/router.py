@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.endpoints.ai_inference import router as ai_inference_router
 from app.api.endpoints.area_types import router as area_types_router
 from app.api.endpoints.auth import router as auth_router
 from app.api.endpoints.burn_permissions import router as burn_permissions_router
@@ -18,3 +19,4 @@ api_router.include_router(permanent_heat_sources_router)
 api_router.include_router(burn_permissions_router)
 api_router.include_router(fire_alerts_router)
 api_router.include_router(operations_router)
+api_router.include_router(ai_inference_router)
