@@ -21,6 +21,11 @@ frontend/dist/
 # AI models (large binaries, versioned separately)
 backend/app/ai/model_versions/*.joblib
 
+# Generated AI training-dataset exports (Phase 5.1) -- never a real
+# dataset in version control; data/training/.gitkeep and data/README.md
+# are still tracked.
+data/training/*.csv
+
 # Editor/OS
 .vscode/
 .idea/
