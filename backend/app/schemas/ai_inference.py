@@ -19,12 +19,19 @@ convention exactly instead of letting Pydantic's default lax coercion
 mask it.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 _DEFAULT_THRESHOLD = 0.5
 _DEFAULT_TOP_K = 5
+
+# Must match app.services.ai_runtime_service.RUNTIME_STATUS_DISABLED/
+# RUNTIME_STATUS_READY/RUNTIME_STATUS_UNAVAILABLE exactly (Phase 5.3B2A
+# section I) -- kept as a literal tuple here rather than importing the
+# service module, matching this project's existing schemas-never-import-
+# services layering.
+_RUNTIME_STATUSES = ("disabled", "ready", "unavailable")
 
 
 class AIPredictionRequest(BaseModel):
@@ -97,3 +104,20 @@ class AIExplanationResponse(BaseModel):
     base_log_odds: float
     top_contributions: list[AIFeatureContributionResponse]
     omitted_contribution_total: float
+
+
+class AIRuntimeHealthResponse(BaseModel):
+    """Safe runtime-health output only (Phase 5.3B2A section I) -- never
+    an exception message, a filesystem path, an artifact hash, a
+    metric, a model coefficient, an environment value, a credential, or
+    database information. Accepts no client input; this is a response-
+    only schema."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    runtime_status: Literal[_RUNTIME_STATUSES]
+    enabled: bool
+    active_model_version: str | None
+    model_loaded: bool
+    artifact_schema_version: str | None
+    dataset_schema_version: str | None

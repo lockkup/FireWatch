@@ -33,6 +33,7 @@ from app.ai.training_contract import (
 from app.ai.training_pipeline import build_model_pipeline
 from app.api.deps import get_current_user
 from app.api.endpoints.ai_inference import get_active_ai_model, get_active_ai_model_version
+from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.main import app
 from app.models.user import AppUser
@@ -178,10 +179,13 @@ def test_default_explanation_endpoint_returns_503(authenticated_client):
 
 
 def test_default_state_never_calls_load_model_artifact(authenticated_client, monkeypatch):
+    # Phase 5.3B2A: the endpoint module now loads only through the
+    # cached app.services.ai_runtime_service.load_active_ai_model(),
+    # never app.ai.model_loader.load_model_artifact() directly.
     import app.api.endpoints.ai_inference as endpoint_module
 
     calls = []
-    monkeypatch.setattr(endpoint_module, "load_model_artifact", lambda version: calls.append(version) or None)
+    monkeypatch.setattr(endpoint_module, "load_active_ai_model", lambda version: calls.append(version) or None)
 
     authenticated_client.post(
         PREDICT_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
@@ -191,7 +195,13 @@ def test_default_state_never_calls_load_model_artifact(authenticated_client, mon
 
 
 def test_get_active_ai_model_version_defaults_to_none():
-    assert get_active_ai_model_version() is None
+    # Phase 5.3B2A: get_active_ai_model_version() now requires a
+    # Settings argument (resolved via Depends(get_settings) in
+    # production) -- called directly here with a hermetic, env-file-free
+    # Settings() instance whose own defaults leave inference disabled.
+    from app.core.config import Settings
+
+    assert get_active_ai_model_version(Settings(_env_file=None)) is None
 
 
 # ---- 15/16. synthetic active model allows prediction/explanation -----------
@@ -516,6 +526,11 @@ def test_no_raw_exceptions_are_returned(authenticated_client, monkeypatch):
 
 
 def test_endpoint_module_never_touches_operational_or_database_state():
+    # get_settings() is legitimately used from Phase 5.3B2A onward (to
+    # resolve the server-configured active model version) -- it is
+    # configuration access, not database/operational access, so it is
+    # deliberately not in this forbidden list. get_db is still forbidden:
+    # this module has no database dependency of its own.
     import app.api.endpoints.ai_inference as endpoint_module
 
     endpoint_source = Path(endpoint_module.__file__).read_text(encoding="utf-8")
@@ -528,7 +543,6 @@ def test_endpoint_module_never_touches_operational_or_database_state():
         "FireAlertRepository",
         "FireAlertVerificationRepository",
         "os.environ",
-        "get_settings",
     ):
         assert forbidden not in endpoint_source
 
@@ -558,3 +572,91 @@ def test_openapi_exposes_no_client_model_version_selector():
         request_schema = schema["components"]["schemas"][schema_name]
         assert "model_version" not in request_schema.get("properties", {})
         assert request_schema.get("additionalProperties") is False
+
+
+# ---- Phase 5.3B2A: settings-driven activation (items 38-41) ----------------
+#
+# The tests above all activate a synthetic model by overriding
+# get_active_ai_model directly. The tests below instead drive activation
+# through the real Settings -> resolve_active_ai_model_version() ->
+# load_active_ai_model() chain (Phase 5.3B2A), proving the full
+# integration -- still entirely synthetic (a monkeypatched
+# MODEL_VERSIONS_ROOT and a fitted-in-memory sklearn Pipeline), never a
+# real model_versions directory.
+
+
+@pytest.fixture()
+def _isolated_model_versions_root_for_settings(tmp_path, monkeypatch):
+    import app.ai.model_artifact as model_artifact
+    import app.ai.model_loader as model_loader
+    from app.services.ai_runtime_service import load_active_ai_model
+
+    root = tmp_path / "model_versions"
+    root.mkdir()
+    monkeypatch.setattr(model_artifact, "MODEL_VERSIONS_ROOT", root)
+    monkeypatch.setattr(model_loader, "MODEL_VERSIONS_ROOT", root)
+    load_active_ai_model.cache_clear()
+    yield root
+    load_active_ai_model.cache_clear()
+
+
+def _save_settings_driven_artifact(model_version: str) -> None:
+    from app.ai.model_artifact import save_model_artifact
+
+    X, y = _synthetic_training_matrix()
+    pipeline = build_model_pipeline()
+    pipeline.fit(X, y)
+    manifest = {
+        "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
+        "model_version": model_version,
+        "dataset_schema_version": DATASET_SCHEMA_VERSION,
+        "classifier_class_order": [str(c) for c in pipeline.classes_],
+        "model_feature_columns": list(FEATURE_COLUMNS),
+        "positive_class": LABEL_POSITIVE,
+    }
+    save_model_artifact(
+        model_version=model_version,
+        pipeline=pipeline,
+        manifest_without_hash=manifest,
+        metrics={"held_out_test_metrics": {"accuracy": 0.5}},
+    )
+
+
+def test_prediction_endpoint_remains_disabled_by_default_settings(authenticated_client):
+    app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None)
+    response = authenticated_client.post(
+        PREDICT_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
+    )
+    assert response.status_code == 503
+
+
+def test_explanation_endpoint_remains_disabled_by_default_settings(authenticated_client):
+    app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None)
+    response = authenticated_client.post(
+        EXPLAIN_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
+    )
+    assert response.status_code == 503
+
+
+def test_enabled_settings_allow_prediction(authenticated_client, _isolated_model_versions_root_for_settings):
+    _save_settings_driven_artifact("synthetic-v1")
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1"
+    )
+    response = authenticated_client.post(
+        PREDICT_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
+    )
+    assert response.status_code == 200
+    assert response.json()["model_version"] == "synthetic-v1"
+
+
+def test_enabled_settings_allow_explanation(authenticated_client, _isolated_model_versions_root_for_settings):
+    _save_settings_driven_artifact("synthetic-v1")
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1"
+    )
+    response = authenticated_client.post(
+        EXPLAIN_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
+    )
+    assert response.status_code == 200
+    assert response.json()["model_version"] == "synthetic-v1"

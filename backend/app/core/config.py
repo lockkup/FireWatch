@@ -162,6 +162,24 @@ class Settings(BaseSettings):
             )
         return self
 
+    # Controlled AI activation (Phase 5.3B2A -- Controlled AI Activation
+    # Configuration and Runtime Health). Disabled by default -- no real
+    # FireWatch model version has been trained, approved, or released,
+    # so the default Settings object must always leave inference
+    # disabled. AI_ACTIVE_MODEL_VERSION is only whitespace-normalized
+    # here; the actual ^[a-z0-9][a-z0-9._-]{0,63}$ contract
+    # (app.ai.model_artifact.validate_model_version()) is deliberately
+    # never duplicated in this module -- app.services.ai_runtime_service
+    # is the only place that validates it, so config.py never imports
+    # the model loader.
+    AI_INFERENCE_ENABLED: bool = False
+    AI_ACTIVE_MODEL_VERSION: str = ""
+
+    @field_validator("AI_ACTIVE_MODEL_VERSION")
+    @classmethod
+    def _normalize_ai_active_model_version(cls, value: str) -> str:
+        return value.strip()
+
 
 @lru_cache
 def get_settings() -> Settings:

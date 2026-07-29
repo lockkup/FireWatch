@@ -1,23 +1,26 @@
 """Read-only AI inference API endpoints (Phase 5.3B1 -- Read-Only
-Backend AI Inference API Contract).
+Backend AI Inference API Contract; extended by Phase 5.3B2A --
+Controlled AI Activation Configuration and Runtime Health).
 
-Disabled by default: get_active_ai_model_version() returns None until a
-future controlled activation phase (Phase 5.3B2) explicitly selects a
-released, real model version -- no environment variable, configuration
-file, or model_versions directory scan ever influences this in Phase
-5.3B1. The only way get_active_ai_model_version() ever returns a
-version at all is a test dependency override
-(app.dependency_overrides); the production/default application remains
-unavailable (503) until that future phase.
+Disabled by default: get_active_ai_model_version() resolves the active
+model version only from Settings.AI_INFERENCE_ENABLED/
+AI_ACTIVE_MODEL_VERSION (both server configuration, never a client
+input) through app.services.ai_runtime_service -- no model_versions
+directory scan, no newest-version fallback, and no environment variable
+read anywhere in this module directly. The production/default
+Settings object leaves AI_INFERENCE_ENABLED False, so the
+production/default application remains unavailable (503) until a
+future controlled activation phase explicitly sets both fields.
 
-Both routes are read-only: no database persistence, no prediction
+Every route is read-only: no database persistence, no prediction
 history, no automatic alert decision, and no risk-score/alert-status
 mutation exists anywhere in this module. The server alone controls the
 active model version -- no request body, query string, path parameter,
-header, or cookie can ever select one.
+header, or cookie can ever select one, and there is no activation or
+cache-reset endpoint of any kind.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.ai.explainability import (
     ExplanationReconstructionError,
@@ -25,15 +28,9 @@ from app.ai.explainability import (
     UnsupportedModelError,
 )
 from app.ai.inference import InferenceValidationError
-from app.ai.model_artifact import InvalidModelVersionError
-from app.ai.model_loader import (
-    ArtifactIntegrityError,
-    ArtifactMissingError,
-    ArtifactPathError,
-    LoadedModelArtifact,
-    load_model_artifact,
-)
+from app.ai.model_loader import LoadedModelArtifact
 from app.api.deps import require_role
+from app.core.config import Settings, get_settings
 from app.core.error_messages import (
     AI_INFERENCE_INTERNAL_ERROR_MESSAGE,
     AI_MODEL_UNAVAILABLE_MESSAGE,
@@ -44,8 +41,17 @@ from app.schemas.ai_inference import (
     AIExplanationResponse,
     AIPredictionRequest,
     AIPredictionResponse,
+    AIRuntimeHealthResponse,
 )
 from app.services.ai_inference_service import run_ai_explanation, run_ai_prediction
+from app.services.ai_runtime_service import (
+    ARTIFACT_LOAD_ERRORS,
+    RUNTIME_STATUS_UNAVAILABLE,
+    AIActivationConfigurationError,
+    build_ai_runtime_health,
+    load_active_ai_model,
+    resolve_active_ai_model_version,
+)
 
 router = APIRouter(prefix="/ai/inference", tags=["ai-inference"])
 
@@ -54,25 +60,22 @@ router = APIRouter(prefix="/ai/inference", tags=["ai-inference"])
 # output; there is no mutation on this router for RBAC to narrow.
 _READ_ROLES = ("admin", "operator", "field_officer", "viewer")
 
-_ARTIFACT_LOAD_ERRORS = (
-    InvalidModelVersionError,
-    ArtifactPathError,
-    ArtifactMissingError,
-    ArtifactIntegrityError,
-)
 
-
-def get_active_ai_model_version() -> str | None:
-    """The single server-controlled source of the active model version.
-
-    Always None in Phase 5.3B1 -- there is no real released model yet.
-    Never reads an environment variable, a configuration file, or the
-    model_versions directory; never falls back to another version or
-    picks the newest directory automatically. Tests override this
-    dependency directly (app.dependency_overrides) to exercise the
-    active-model path with a synthetic version.
+def get_active_ai_model_version(settings: Settings = Depends(get_settings)) -> str | None:
+    """The single server-controlled source of the active model version
+    -- delegates entirely to
+    app.services.ai_runtime_service.resolve_active_ai_model_version(),
+    never duplicating its disabled/blank/malformed-version logic here.
+    A configuration error (enabled but blank/malformed
+    AI_ACTIVE_MODEL_VERSION) becomes the same safe 503 as any other
+    unavailable state -- never a raw configuration detail. Tests
+    override this dependency directly (app.dependency_overrides) to
+    exercise the active-model path with a synthetic version.
     """
-    return None
+    try:
+        return resolve_active_ai_model_version(settings)
+    except AIActivationConfigurationError as exc:
+        raise _unavailable_error() from exc
 
 
 def _unavailable_error() -> HTTPException:
@@ -82,26 +85,28 @@ def _unavailable_error() -> HTTPException:
 def get_active_ai_model(
     model_version: str | None = Depends(get_active_ai_model_version),
 ) -> LoadedModelArtifact:
-    """Loads the server-selected model version only through
-    load_model_artifact() -- the trusted loader is the only path ever
-    used here. Returns a safe 503 (never a raw loader exception or a
-    filesystem path) both when no version is active and when the active
-    version fails to load; never calls load_model_artifact() at all
-    when no version is active."""
+    """Loads the server-selected model version only through the cached
+    trusted loader (app.services.ai_runtime_service.load_active_ai_model(),
+    itself backed only by load_model_artifact()). Returns a safe 503
+    (never a raw loader exception or a filesystem path) both when no
+    version is active and when the active version fails to load; never
+    calls the loader at all when no version is active, and never falls
+    back to another version."""
     if model_version is None:
         raise _unavailable_error()
 
     try:
-        return load_model_artifact(model_version)
-    except _ARTIFACT_LOAD_ERRORS as exc:
+        return load_active_ai_model(model_version)
+    except ARTIFACT_LOAD_ERRORS as exc:
         raise _unavailable_error() from exc
 
 
-# _user is deliberately declared before loaded_artifact on both routes
+# _user is deliberately declared before loaded_artifact (and, on the
+# health route, before runtime-health construction) on every route
 # below -- FastAPI resolves dependencies in parameter order, so
-# authentication is always checked (401) before model availability
-# (503). An unauthenticated caller must never learn whether an AI model
-# is currently active.
+# authentication is always checked (401) before model availability or
+# runtime state is ever revealed (503/200). An unauthenticated caller
+# must never learn whether an AI model is currently active.
 
 
 @router.post("/predict", response_model=AIPredictionResponse)
@@ -138,3 +143,32 @@ def explain_fire_prediction_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=AI_INFERENCE_INTERNAL_ERROR_MESSAGE
         ) from exc
+
+
+@router.get("/health", response_model=AIRuntimeHealthResponse)
+def ai_runtime_health_endpoint(
+    response: Response,
+    _user: AppUser = Depends(require_role(*_READ_ROLES)),
+    settings: Settings = Depends(get_settings),
+) -> AIRuntimeHealthResponse:
+    """Authenticated, read-only runtime-health snapshot. Accepts no
+    request body, no model-version selector, and no query parameter of
+    any kind. Never mutates state and never loads a model beyond what
+    build_ai_runtime_health() itself does (which never loads anything
+    while disabled). The unavailable state is returned as the same
+    structured AIRuntimeHealthResponse body with response.status_code
+    set to 503 -- never an HTTPException, which would discard the body
+    and replace it with a bare {"detail": ...}."""
+    health = build_ai_runtime_health(settings)
+
+    if health.runtime_status == RUNTIME_STATUS_UNAVAILABLE:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return AIRuntimeHealthResponse(
+        runtime_status=health.runtime_status,
+        enabled=health.enabled,
+        active_model_version=health.active_model_version,
+        model_loaded=health.model_loaded,
+        artifact_schema_version=health.artifact_schema_version,
+        dataset_schema_version=health.dataset_schema_version,
+    )
