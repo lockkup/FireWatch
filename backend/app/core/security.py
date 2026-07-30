@@ -1,7 +1,10 @@
 import hashlib
 import hmac
+import ipaddress
+import re
 import secrets
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from pwdlib import PasswordHash
 
@@ -137,6 +140,114 @@ def validate_csrf(*, cookie_value: str | None, header_value: str | None, expecte
         raise CsrfValidationError(GENERIC_CSRF_FAILURE_MESSAGE)
     if not constant_time_equals(hash_token(cookie_value), expected_hash):
         raise CsrfValidationError(GENERIC_CSRF_FAILURE_MESSAGE)
+
+
+# ---- canonical Origin comparison (Phase 6.1B4 -- CSRF Trusted-Origin
+# Hardening) ------------------------------------------------------------------
+#
+# origins_match() is a pure, stdlib-only helper: no DNS lookup, no network
+# access, no filesystem access, and it never raises -- a malformed,
+# ambiguous, or disallowed input on either side simply makes it return
+# False. It never logs or echoes either input anywhere (including in an
+# exception), and it applies the exact same canonicalization rules to both
+# sides, so there is no asymmetry an attacker could exploit. Comparison is
+# by exact (scheme, hostname, effective_port) equality only -- never
+# substring, prefix, suffix, or unanchored-regex matching, and it adds no
+# hostname equivalence beyond the default-port normalization described
+# below.
+
+_ORIGIN_DEFAULT_PORTS = {"http": 80, "https": 443}
+_IPV4_SHAPE_PATTERN = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+
+
+def _looks_like_ipv4_literal(hostname: str) -> bool:
+    return bool(_IPV4_SHAPE_PATTERN.match(hostname))
+
+
+def _canonicalize_origin(value: str) -> tuple[str, str, int] | None:
+    """Parses a single Origin-like value into a comparable
+    (scheme, hostname, effective_port) tuple, or None if the value is
+    malformed, ambiguous, or not an allowed origin shape. Never raises --
+    every rejection path returns None instead."""
+    if not isinstance(value, str):
+        return None
+
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if stripped.lower() == "null":
+        return None
+    if any(character.isspace() for character in stripped):
+        return None
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in stripped):
+        return None
+    if "," in stripped:
+        return None
+    if "\\" in stripped:
+        return None
+
+    try:
+        parsed = urlsplit(stripped)
+    except ValueError:
+        return None
+
+    scheme = parsed.scheme.lower()
+    if scheme not in _ORIGIN_DEFAULT_PORTS:
+        return None
+
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    if parsed.path not in ("", "/"):
+        return None
+
+    try:
+        hostname = parsed.hostname
+    except ValueError:
+        return None
+    if not hostname:
+        return None
+    if "*" in hostname:
+        return None
+
+    if _looks_like_ipv4_literal(hostname):
+        try:
+            ipaddress.IPv4Address(hostname)
+        except ValueError:
+            return None
+
+    netloc = parsed.netloc
+    if netloc.startswith("["):
+        remainder = netloc[netloc.index("]") + 1 :]
+        explicit_empty_port = remainder == ":"
+    else:
+        explicit_empty_port = netloc.endswith(":")
+    if explicit_empty_port:
+        return None
+
+    try:
+        explicit_port = parsed.port
+    except ValueError:
+        return None
+
+    effective_port = explicit_port if explicit_port is not None else _ORIGIN_DEFAULT_PORTS[scheme]
+    if not (1 <= effective_port <= 65535):
+        return None
+
+    return (scheme, hostname, effective_port)
+
+
+def origins_match(request_origin: str, configured_origin: str) -> bool:
+    """Returns True only when request_origin and configured_origin
+    canonicalize to the exact same (scheme, hostname, effective_port).
+    Applies the identical canonicalization rules to both sides -- see
+    _canonicalize_origin()."""
+    left = _canonicalize_origin(request_origin)
+    right = _canonicalize_origin(configured_origin)
+    if left is None or right is None:
+        return False
+    return left == right
 
 
 # ---- cookie configuration helpers ------------------------------------------

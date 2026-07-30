@@ -17,6 +17,7 @@ from app.core.security import (
     CsrfValidationError,
     csrf_cookie_delete_kwargs,
     csrf_cookie_kwargs,
+    origins_match,
     session_cookie_delete_kwargs,
     session_cookie_kwargs,
 )
@@ -61,16 +62,23 @@ def _validate_login_origin(request: Request, settings: Settings) -> None:
     """Defense-in-depth for the login endpoint specifically -- login has
     no pre-existing CSRF session token to check (there is no session yet),
     so a browser-originated cross-site login POST is instead rejected by
-    an exact Origin match against the configured, non-wildcard
+    a canonical Origin match (Phase 6.1B4 -- origins_match(), which
+    normalizes scheme/hostname case and default-port equivalence without
+    DNS lookups or substring matching) against the configured
     FRONTEND_ORIGIN. A request with no Origin header at all (a non-browser
     client: curl, server-to-server tooling, or a test) is not rejected by
-    this check -- only a *present but mismatched* Origin is. Runs before
-    rate limiting (see login() below), so a cross-origin rejection never
-    consumes rate-limit quota."""
-    origin = request.headers.get("origin")
-    if origin is None:
+    this check -- only a *present but mismatched or malformed* Origin is.
+    More than one Origin header field is rejected outright -- the first or
+    any matching value is never accepted from a multi-valued header, and
+    values are never combined before comparison. Runs before rate limiting
+    (see login() below), so a cross-origin rejection never consumes
+    rate-limit quota."""
+    origin_values = request.headers.getlist("origin")
+    if not origin_values:
         return
-    if origin != settings.FRONTEND_ORIGIN:
+    if len(origin_values) != 1:
+        raise generic_auth_error()
+    if not origins_match(origin_values[0], settings.FRONTEND_ORIGIN):
         raise generic_auth_error()
 
 

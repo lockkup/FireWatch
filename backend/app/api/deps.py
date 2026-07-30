@@ -12,6 +12,7 @@ from app.core.security import (
     AuthPersistenceError,
     CsrfValidationError,
     hash_token,
+    origins_match,
     validate_csrf,
 )
 from app.models.user import AppUser
@@ -216,12 +217,25 @@ def require_csrf(
 ) -> AppUser:
     """Validates the double-submit CSRF cookie/header pair for the
     current session. Depends on get_current_user first, so a missing or
-    invalid session always produces 401 before any CSRF check runs.
-    Looks the session up independently (by the same session cookie
-    get_current_user already validated) purely to reach its
-    csrf_token_hash -- AuthService.get_current_user() intentionally
+    invalid session always produces 401 before any CSRF or Origin check
+    runs. When present, the Origin header is also checked (Phase 6.1B4 --
+    origins_match(), a canonical, DNS-free comparison against
+    settings.FRONTEND_ORIGIN): a missing Origin header preserves today's
+    behavior (a non-browser caller is not rejected by this check), exactly
+    one Origin header must canonically match, and more than one Origin
+    header field is rejected outright -- never by combining values or
+    accepting the first/any matching one. Any Origin rejection reuses the
+    same generic 403 as an ordinary CSRF failure, so a caller cannot tell
+    the two apart. Looks the session up independently (by the same
+    session cookie get_current_user already validated) purely to reach
+    its csrf_token_hash -- AuthService.get_current_user() intentionally
     returns only the AppUser, not the UserSession, so there is no
     existing accessor for this value to reuse instead."""
+    origin_values = request.headers.getlist("origin")
+    if origin_values:
+        if len(origin_values) != 1 or not origins_match(origin_values[0], settings.FRONTEND_ORIGIN):
+            raise _csrf_error()
+
     raw_session_token = request.cookies.get(settings.AUTH_SESSION_COOKIE_NAME)
     session = None
     if raw_session_token:
