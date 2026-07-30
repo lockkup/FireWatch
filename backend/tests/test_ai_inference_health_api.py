@@ -1,13 +1,17 @@
-"""HTTP-contract tests for GET /api/ai/inference/health (Phase 5.3B2A).
+"""HTTP-contract tests for GET /api/ai/inference/health (Phase 5.3B2A;
+release-gated by Phase 5.3B2B2).
 
-Every model artifact here is a synthetic, in-memory sklearn Pipeline --
-never a real committed model version, never a real dataset. Auth is
+Every model artifact here is a synthetic, in-memory sklearn Pipeline and
+every release record is a synthetic JSON file written under a
+monkeypatched MODEL_RELEASES_ROOT -- never a real committed model
+version, never a real release record, never a real dataset. Auth is
 satisfied by directly overriding app.api.deps.get_current_user with a
 synthetic AppUser (never a real database connection, never a real login
 flow); Settings are overridden directly with `_env_file=None` instances
 (never reading backend/.env).
 """
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -16,8 +20,16 @@ from fastapi.testclient import TestClient
 
 import app.ai.model_artifact as model_artifact
 import app.ai.model_loader as model_loader
+import app.ai.model_release as model_release
 from app.ai.feature_builder import DATASET_SCHEMA_VERSION
-from app.ai.model_artifact import ARTIFACT_SCHEMA_VERSION, save_model_artifact
+from app.ai.model_artifact import (
+    ARTIFACT_SCHEMA_VERSION,
+    MANIFEST_FILENAME,
+    METRICS_FILENAME,
+    compute_sha256,
+    save_model_artifact,
+)
+from app.ai.model_release import MODEL_RELEASE_SCHEMA_VERSION, RELEASE_STATUS_APPROVED, USAGE_SCOPE_READ_ONLY_INFERENCE
 from app.ai.training_contract import (
     BOOLEAN_FEATURES,
     CATEGORICAL_FEATURES,
@@ -35,6 +47,7 @@ from app.models.user import AppUser
 from app.services.ai_runtime_service import load_active_ai_model
 
 HEALTH_URL = "/api/ai/inference/health"
+_SYNTHETIC_DATASET_SHA256 = "a" * 64
 
 
 def _fake_get_db():
@@ -78,6 +91,13 @@ def isolated_model_versions_root(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture()
+def isolated_release_root(tmp_path, monkeypatch):
+    root = tmp_path / "model_releases"
+    monkeypatch.setattr(model_release, "MODEL_RELEASES_ROOT", root)
+    return root
+
+
 def _override_settings(**overrides) -> None:
     app.dependency_overrides[get_settings] = lambda: Settings(_env_file=None, **overrides)
 
@@ -99,7 +119,7 @@ def _synthetic_training_matrix(n: int = 60, *, seed: int = 0):
     return X, y
 
 
-def _save_valid_artifact(model_version: str) -> None:
+def _save_valid_artifact(model_version: str) -> Path:
     X, y = _synthetic_training_matrix()
     pipeline = build_model_pipeline()
     pipeline.fit(X, y)
@@ -110,13 +130,46 @@ def _save_valid_artifact(model_version: str) -> None:
         "classifier_class_order": [str(c) for c in pipeline.classes_],
         "model_feature_columns": list(FEATURE_COLUMNS),
         "positive_class": LABEL_POSITIVE,
+        "dataset_sha256": _SYNTHETIC_DATASET_SHA256,
     }
-    save_model_artifact(
+    return save_model_artifact(
         model_version=model_version,
         pipeline=pipeline,
         manifest_without_hash=manifest,
         metrics={"held_out_test_metrics": {"accuracy": 0.5}},
     )
+
+
+def _write_valid_release(release_root: Path, model_version: str, artifact_dir: Path, **overrides) -> Path:
+    manifest_path = artifact_dir / MANIFEST_FILENAME
+    metrics_path = artifact_dir / METRICS_FILENAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    payload = {
+        "release_schema_version": MODEL_RELEASE_SCHEMA_VERSION,
+        "release_status": RELEASE_STATUS_APPROVED,
+        "usage_scope": USAGE_SCOPE_READ_ONLY_INFERENCE,
+        "model_version": model_version,
+        "artifact_schema_version": manifest["artifact_schema_version"],
+        "dataset_schema_version": manifest["dataset_schema_version"],
+        "model_sha256": manifest["model_sha256"],
+        "dataset_sha256": manifest["dataset_sha256"],
+        "manifest_sha256": compute_sha256(manifest_path),
+        "metrics_sha256": compute_sha256(metrics_path),
+        "released_at_utc": "2026-01-01T00:00:00Z",
+    }
+    payload.update(overrides)
+
+    release_root.mkdir(parents=True, exist_ok=True)
+    path = release_root / f"{model_version}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _save_valid_artifact_and_release(release_root: Path, model_version: str, **release_overrides) -> Path:
+    artifact_dir = _save_valid_artifact(model_version)
+    _write_valid_release(release_root, model_version, artifact_dir, **release_overrides)
+    return artifact_dir
 
 
 _APPROVED_FIELDS = {
@@ -188,8 +241,8 @@ def test_default_disabled_health_does_not_call_the_loader(authenticated_client, 
 # ---- 26/27/28. ready / unavailable states ----------------------------------
 
 
-def test_ready_synthetic_health_returns_200(authenticated_client, isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
+def test_ready_synthetic_health_returns_200(authenticated_client, isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
     _override_settings(AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
 
     response = authenticated_client.get(HEALTH_URL)
@@ -201,6 +254,18 @@ def test_ready_synthetic_health_returns_200(authenticated_client, isolated_model
     assert body["active_model_version"] == "synthetic-v1"
     assert body["artifact_schema_version"] == ARTIFACT_SCHEMA_VERSION
     assert body["dataset_schema_version"] == DATASET_SCHEMA_VERSION
+
+
+def test_artifact_without_release_returns_unavailable_health(authenticated_client, isolated_model_versions_root):
+    # An artifact existing on disk with no matching approved release
+    # record must never be runtime-eligible (Phase 5.3B2B2 section E).
+    _save_valid_artifact("synthetic-v1")
+    _override_settings(AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
+    response = authenticated_client.get(HEALTH_URL)
+    assert response.status_code == 503
+    body = response.json()
+    assert body["runtime_status"] == "unavailable"
+    assert body["model_loaded"] is False
 
 
 def test_unavailable_synthetic_health_returns_503(authenticated_client):
@@ -251,17 +316,18 @@ def test_health_response_has_exactly_approved_fields(authenticated_client):
 # ---- 32-35. no leakage ------------------------------------------------------
 
 
-def test_no_paths_appear_in_health_output(authenticated_client, isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
+def test_no_paths_appear_in_health_output(authenticated_client, isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
     _override_settings(AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
     response = authenticated_client.get(HEALTH_URL)
     assert str(isolated_model_versions_root) not in response.text
+    assert str(isolated_release_root) not in response.text
     assert "D:\\" not in response.text
     assert "C:\\" not in response.text
 
 
-def test_no_hashes_or_metrics_appear(authenticated_client, isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
+def test_no_hashes_or_metrics_appear(authenticated_client, isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
     _override_settings(AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
     response = authenticated_client.get(HEALTH_URL)
     assert "model_sha256" not in response.text

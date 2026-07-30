@@ -1,12 +1,15 @@
-"""Tests for app.services.ai_runtime_service (Phase 5.3B2A).
+"""Tests for app.services.ai_runtime_service (Phase 5.3B2A; release-gated
+by Phase 5.3B2B2).
 
 Every Settings instance here is built with `_env_file=None` (never
-reading backend/.env) and every model artifact is a synthetic, in-
-memory sklearn Pipeline written under a monkeypatched
-MODEL_VERSIONS_ROOT -- never a real committed model version, never a
-database connection.
+reading backend/.env), every model artifact is a synthetic, in-memory
+sklearn Pipeline written under a monkeypatched MODEL_VERSIONS_ROOT, and
+every release record is a synthetic JSON file written under a
+monkeypatched MODEL_RELEASES_ROOT -- never a real committed model
+version, never a real release record, never a database connection.
 """
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -14,9 +17,19 @@ import pytest
 
 import app.ai.model_artifact as model_artifact
 import app.ai.model_loader as model_loader
+import app.ai.model_release as model_release
 import app.services.ai_runtime_service as runtime_service
 from app.ai.feature_builder import DATASET_SCHEMA_VERSION
-from app.ai.model_artifact import ARTIFACT_SCHEMA_VERSION, InvalidModelVersionError, save_model_artifact, validate_model_version
+from app.ai.model_artifact import (
+    ARTIFACT_SCHEMA_VERSION,
+    MANIFEST_FILENAME,
+    METRICS_FILENAME,
+    InvalidModelVersionError,
+    compute_sha256,
+    save_model_artifact,
+    validate_model_version,
+)
+from app.ai.model_release import MODEL_RELEASE_SCHEMA_VERSION, RELEASE_STATUS_APPROVED, USAGE_SCOPE_READ_ONLY_INFERENCE
 from app.ai.training_contract import (
     BOOLEAN_FEATURES,
     CATEGORICAL_FEATURES,
@@ -28,8 +41,8 @@ from app.ai.training_contract import (
 from app.ai.training_pipeline import build_model_pipeline
 from app.core.config import Settings
 from app.services.ai_runtime_service import (
+    ACTIVE_MODEL_LOAD_ERRORS,
     AIActivationConfigurationError,
-    ARTIFACT_LOAD_ERRORS,
     RUNTIME_STATUS_DISABLED,
     RUNTIME_STATUS_READY,
     RUNTIME_STATUS_UNAVAILABLE,
@@ -37,6 +50,8 @@ from app.services.ai_runtime_service import (
     load_active_ai_model,
     resolve_active_ai_model_version,
 )
+
+_SYNTHETIC_DATASET_SHA256 = "a" * 64
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +67,13 @@ def isolated_model_versions_root(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setattr(model_artifact, "MODEL_VERSIONS_ROOT", root)
     monkeypatch.setattr(model_loader, "MODEL_VERSIONS_ROOT", root)
+    return root
+
+
+@pytest.fixture()
+def isolated_release_root(tmp_path, monkeypatch):
+    root = tmp_path / "model_releases"
+    monkeypatch.setattr(model_release, "MODEL_RELEASES_ROOT", root)
     return root
 
 
@@ -72,7 +94,7 @@ def _synthetic_training_matrix(n: int = 60, *, seed: int = 0):
     return X, y
 
 
-def _save_valid_artifact(model_version: str) -> None:
+def _save_valid_artifact(model_version: str) -> Path:
     X, y = _synthetic_training_matrix()
     pipeline = build_model_pipeline()
     pipeline.fit(X, y)
@@ -83,13 +105,46 @@ def _save_valid_artifact(model_version: str) -> None:
         "classifier_class_order": [str(c) for c in pipeline.classes_],
         "model_feature_columns": list(FEATURE_COLUMNS),
         "positive_class": LABEL_POSITIVE,
+        "dataset_sha256": _SYNTHETIC_DATASET_SHA256,
     }
-    save_model_artifact(
+    return save_model_artifact(
         model_version=model_version,
         pipeline=pipeline,
         manifest_without_hash=manifest,
         metrics={"held_out_test_metrics": {"accuracy": 0.5}},
     )
+
+
+def _write_valid_release(release_root: Path, model_version: str, artifact_dir: Path, **overrides) -> Path:
+    manifest_path = artifact_dir / MANIFEST_FILENAME
+    metrics_path = artifact_dir / METRICS_FILENAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    payload = {
+        "release_schema_version": MODEL_RELEASE_SCHEMA_VERSION,
+        "release_status": RELEASE_STATUS_APPROVED,
+        "usage_scope": USAGE_SCOPE_READ_ONLY_INFERENCE,
+        "model_version": model_version,
+        "artifact_schema_version": manifest["artifact_schema_version"],
+        "dataset_schema_version": manifest["dataset_schema_version"],
+        "model_sha256": manifest["model_sha256"],
+        "dataset_sha256": manifest["dataset_sha256"],
+        "manifest_sha256": compute_sha256(manifest_path),
+        "metrics_sha256": compute_sha256(metrics_path),
+        "released_at_utc": "2026-01-01T00:00:00Z",
+    }
+    payload.update(overrides)
+
+    release_root.mkdir(parents=True, exist_ok=True)
+    path = release_root / f"{model_version}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _save_valid_artifact_and_release(release_root: Path, model_version: str, **release_overrides) -> Path:
+    artifact_dir = _save_valid_artifact(model_version)
+    _write_valid_release(release_root, model_version, artifact_dir, **release_overrides)
+    return artifact_dir
 
 
 # ---- 1-4. disabled state ------------------------------------------------
@@ -112,7 +167,7 @@ def test_disabled_state_ignores_an_invalid_version():
 
 def test_disabled_state_never_calls_the_model_loader(monkeypatch):
     calls = []
-    monkeypatch.setattr(runtime_service, "load_model_artifact", lambda version: calls.append(version))
+    monkeypatch.setattr(runtime_service, "load_released_model", lambda version: calls.append(version))
     settings = Settings(_env_file=None, AI_INFERENCE_ENABLED=False, AI_ACTIVE_MODEL_VERSION="whatever-version")
     build_ai_runtime_health(settings)
     assert calls == []
@@ -157,20 +212,36 @@ def test_configuration_error_never_exposes_the_raw_configured_value():
 # ---- 9-11. loader usage, no scan, no fallback ---------------------------
 
 
-def test_valid_version_loads_only_through_load_model_artifact(isolated_model_versions_root, monkeypatch):
-    _save_valid_artifact("synthetic-v1")
-    original = runtime_service.load_model_artifact
+def test_valid_version_loads_only_through_load_released_model(
+    isolated_model_versions_root, isolated_release_root, monkeypatch
+):
+    # Phase 5.3B2B2: load_active_ai_model() is release-gated -- it calls
+    # app.ai.model_release.load_released_model() (imported into this
+    # module's own namespace), never app.ai.model_loader.
+    # load_model_artifact() directly.
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
+    original = runtime_service.load_released_model
     calls = []
 
     def _tracking(version):
         calls.append(version)
         return original(version)
 
-    monkeypatch.setattr(runtime_service, "load_model_artifact", _tracking)
+    monkeypatch.setattr(runtime_service, "load_released_model", _tracking)
 
     load_active_ai_model("synthetic-v1")
 
     assert calls == ["synthetic-v1"]
+
+
+def test_no_direct_load_model_artifact_call_in_source():
+    # A docstring may legitimately describe load_model_artifact() in
+    # prose -- only the executable code is inspected here.
+    import re
+
+    source = Path(runtime_service.__file__).read_text(encoding="utf-8")
+    code_only = re.sub(r'""".*?"""', "", source, flags=re.DOTALL)
+    assert "load_model_artifact" not in code_only
 
 
 def test_no_directory_scan_in_source():
@@ -190,16 +261,16 @@ def test_no_newest_version_fallback_in_source():
 # ---- 12-14. caching behavior ---------------------------------------------
 
 
-def test_successful_loads_are_cached_by_version(isolated_model_versions_root, monkeypatch):
-    _save_valid_artifact("synthetic-v1")
-    original = runtime_service.load_model_artifact
+def test_successful_loads_are_cached_by_version(isolated_model_versions_root, isolated_release_root, monkeypatch):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
+    original = runtime_service.load_released_model
     calls = []
 
     def _tracking(version):
         calls.append(version)
         return original(version)
 
-    monkeypatch.setattr(runtime_service, "load_model_artifact", _tracking)
+    monkeypatch.setattr(runtime_service, "load_released_model", _tracking)
 
     load_active_ai_model("synthetic-v1")
     load_active_ai_model("synthetic-v1")
@@ -208,16 +279,16 @@ def test_successful_loads_are_cached_by_version(isolated_model_versions_root, mo
     assert calls == ["synthetic-v1"]
 
 
-def test_repeated_loads_return_the_identical_cached_object(isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
+def test_repeated_loads_return_the_identical_cached_object(isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
     first = load_active_ai_model("synthetic-v1")
     second = load_active_ai_model("synthetic-v1")
     assert first is second
 
 
-def test_different_versions_use_different_cache_keys(isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
-    _save_valid_artifact("synthetic-v2")
+def test_different_versions_use_different_cache_keys(isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v2")
     first = load_active_ai_model("synthetic-v1")
     second = load_active_ai_model("synthetic-v2")
     assert first is not second
@@ -237,7 +308,7 @@ def test_artifact_load_failure_is_safely_represented_as_unavailable(isolated_mod
 
 
 def test_artifact_load_failure_raises_one_of_the_expected_error_types(isolated_model_versions_root):
-    with pytest.raises(ARTIFACT_LOAD_ERRORS):
+    with pytest.raises(ACTIVE_MODEL_LOAD_ERRORS):
         load_active_ai_model("does-not-exist")
 
 
@@ -255,8 +326,8 @@ def test_disabled_health_has_exactly_the_approved_values():
     assert health.dataset_schema_version is None
 
 
-def test_ready_health_has_exactly_the_approved_values(isolated_model_versions_root):
-    _save_valid_artifact("synthetic-v1")
+def test_ready_health_has_exactly_the_approved_values(isolated_model_versions_root, isolated_release_root):
+    _save_valid_artifact_and_release(isolated_release_root, "synthetic-v1")
     settings = Settings(_env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
     health = build_ai_runtime_health(settings)
     assert health.runtime_status == RUNTIME_STATUS_READY
@@ -265,6 +336,16 @@ def test_ready_health_has_exactly_the_approved_values(isolated_model_versions_ro
     assert health.model_loaded is True
     assert health.artifact_schema_version == ARTIFACT_SCHEMA_VERSION
     assert health.dataset_schema_version == DATASET_SCHEMA_VERSION
+
+
+def test_artifact_only_model_without_release_is_unavailable(isolated_model_versions_root, isolated_release_root):
+    # An artifact existing on disk with no matching approved release
+    # record must never be runtime-eligible (Phase 5.3B2B2 section E).
+    _save_valid_artifact("synthetic-v1")
+    settings = Settings(_env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1")
+    health = build_ai_runtime_health(settings)
+    assert health.runtime_status == RUNTIME_STATUS_UNAVAILABLE
+    assert health.model_loaded is False
 
 
 def test_unavailable_health_config_error_has_exactly_the_approved_values():

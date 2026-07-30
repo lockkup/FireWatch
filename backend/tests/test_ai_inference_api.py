@@ -574,34 +574,50 @@ def test_openapi_exposes_no_client_model_version_selector():
         assert request_schema.get("additionalProperties") is False
 
 
-# ---- Phase 5.3B2A: settings-driven activation (items 38-41) ----------------
+# ---- Phase 5.3B2A/5.3B2B2: settings-driven, release-gated activation -------
 #
 # The tests above all activate a synthetic model by overriding
 # get_active_ai_model directly. The tests below instead drive activation
 # through the real Settings -> resolve_active_ai_model_version() ->
-# load_active_ai_model() chain (Phase 5.3B2A), proving the full
-# integration -- still entirely synthetic (a monkeypatched
-# MODEL_VERSIONS_ROOT and a fitted-in-memory sklearn Pipeline), never a
-# real model_versions directory.
+# load_active_ai_model() -> load_released_model() chain (Phase 5.3B2A/
+# 5.3B2B2), proving the full integration -- still entirely synthetic (a
+# monkeypatched MODEL_VERSIONS_ROOT/MODEL_RELEASES_ROOT, a fitted-in-
+# memory sklearn Pipeline, and a synthetic release JSON), never a real
+# model_versions or model_releases directory.
+
+_SYNTHETIC_DATASET_SHA256 = "b" * 64
 
 
 @pytest.fixture()
 def _isolated_model_versions_root_for_settings(tmp_path, monkeypatch):
     import app.ai.model_artifact as model_artifact
     import app.ai.model_loader as model_loader
+    import app.ai.model_release as model_release
     from app.services.ai_runtime_service import load_active_ai_model
 
-    root = tmp_path / "model_versions"
-    root.mkdir()
-    monkeypatch.setattr(model_artifact, "MODEL_VERSIONS_ROOT", root)
-    monkeypatch.setattr(model_loader, "MODEL_VERSIONS_ROOT", root)
+    model_versions_root = tmp_path / "model_versions"
+    model_versions_root.mkdir()
+    monkeypatch.setattr(model_artifact, "MODEL_VERSIONS_ROOT", model_versions_root)
+    monkeypatch.setattr(model_loader, "MODEL_VERSIONS_ROOT", model_versions_root)
+
+    release_root = tmp_path / "model_releases"
+    monkeypatch.setattr(model_release, "MODEL_RELEASES_ROOT", release_root)
+
     load_active_ai_model.cache_clear()
-    yield root
+    yield model_versions_root, release_root
     load_active_ai_model.cache_clear()
 
 
-def _save_settings_driven_artifact(model_version: str) -> None:
-    from app.ai.model_artifact import save_model_artifact
+def _save_settings_driven_artifact_and_release(model_version: str, release_root: Path) -> None:
+    import json
+
+    from app.ai.model_artifact import (
+        MANIFEST_FILENAME,
+        METRICS_FILENAME,
+        compute_sha256,
+        save_model_artifact,
+    )
+    from app.ai.model_release import MODEL_RELEASE_SCHEMA_VERSION, RELEASE_STATUS_APPROVED, USAGE_SCOPE_READ_ONLY_INFERENCE
 
     X, y = _synthetic_training_matrix()
     pipeline = build_model_pipeline()
@@ -613,13 +629,33 @@ def _save_settings_driven_artifact(model_version: str) -> None:
         "classifier_class_order": [str(c) for c in pipeline.classes_],
         "model_feature_columns": list(FEATURE_COLUMNS),
         "positive_class": LABEL_POSITIVE,
+        "dataset_sha256": _SYNTHETIC_DATASET_SHA256,
     }
-    save_model_artifact(
+    artifact_dir = save_model_artifact(
         model_version=model_version,
         pipeline=pipeline,
         manifest_without_hash=manifest,
         metrics={"held_out_test_metrics": {"accuracy": 0.5}},
     )
+
+    manifest_path = artifact_dir / MANIFEST_FILENAME
+    metrics_path = artifact_dir / METRICS_FILENAME
+    saved_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    release_payload = {
+        "release_schema_version": MODEL_RELEASE_SCHEMA_VERSION,
+        "release_status": RELEASE_STATUS_APPROVED,
+        "usage_scope": USAGE_SCOPE_READ_ONLY_INFERENCE,
+        "model_version": model_version,
+        "artifact_schema_version": saved_manifest["artifact_schema_version"],
+        "dataset_schema_version": saved_manifest["dataset_schema_version"],
+        "model_sha256": saved_manifest["model_sha256"],
+        "dataset_sha256": saved_manifest["dataset_sha256"],
+        "manifest_sha256": compute_sha256(manifest_path),
+        "metrics_sha256": compute_sha256(metrics_path),
+        "released_at_utc": "2026-01-01T00:00:00Z",
+    }
+    release_root.mkdir(parents=True, exist_ok=True)
+    (release_root / f"{model_version}.json").write_text(json.dumps(release_payload), encoding="utf-8")
 
 
 def test_prediction_endpoint_remains_disabled_by_default_settings(authenticated_client):
@@ -638,8 +674,42 @@ def test_explanation_endpoint_remains_disabled_by_default_settings(authenticated
     assert response.status_code == 503
 
 
+def test_enabled_artifact_without_release_prediction_remains_503(
+    authenticated_client, _isolated_model_versions_root_for_settings
+):
+    from app.ai.model_artifact import save_model_artifact
+
+    _model_versions_root, _release_root = _isolated_model_versions_root_for_settings
+    X, y = _synthetic_training_matrix()
+    pipeline = build_model_pipeline()
+    pipeline.fit(X, y)
+    manifest = {
+        "artifact_schema_version": ARTIFACT_SCHEMA_VERSION,
+        "model_version": "synthetic-v1",
+        "dataset_schema_version": DATASET_SCHEMA_VERSION,
+        "classifier_class_order": [str(c) for c in pipeline.classes_],
+        "model_feature_columns": list(FEATURE_COLUMNS),
+        "positive_class": LABEL_POSITIVE,
+        "dataset_sha256": _SYNTHETIC_DATASET_SHA256,
+    }
+    save_model_artifact(
+        model_version="synthetic-v1",
+        pipeline=pipeline,
+        manifest_without_hash=manifest,
+        metrics={"held_out_test_metrics": {"accuracy": 0.5}},
+    )
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1"
+    )
+    response = authenticated_client.post(
+        PREDICT_URL, json={"inference_schema_version": INFERENCE_SCHEMA_VERSION, "features": _valid_features()}
+    )
+    assert response.status_code == 503
+
+
 def test_enabled_settings_allow_prediction(authenticated_client, _isolated_model_versions_root_for_settings):
-    _save_settings_driven_artifact("synthetic-v1")
+    _model_versions_root, release_root = _isolated_model_versions_root_for_settings
+    _save_settings_driven_artifact_and_release("synthetic-v1", release_root)
     app.dependency_overrides[get_settings] = lambda: Settings(
         _env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1"
     )
@@ -651,7 +721,8 @@ def test_enabled_settings_allow_prediction(authenticated_client, _isolated_model
 
 
 def test_enabled_settings_allow_explanation(authenticated_client, _isolated_model_versions_root_for_settings):
-    _save_settings_driven_artifact("synthetic-v1")
+    _model_versions_root, release_root = _isolated_model_versions_root_for_settings
+    _save_settings_driven_artifact_and_release("synthetic-v1", release_root)
     app.dependency_overrides[get_settings] = lambda: Settings(
         _env_file=None, AI_INFERENCE_ENABLED=True, AI_ACTIVE_MODEL_VERSION="synthetic-v1"
     )

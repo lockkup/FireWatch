@@ -1,23 +1,28 @@
 """Read-only AI inference API endpoints (Phase 5.3B1 -- Read-Only
 Backend AI Inference API Contract; extended by Phase 5.3B2A --
-Controlled AI Activation Configuration and Runtime Health).
+Controlled AI Activation Configuration and Runtime Health; release-
+gated by Phase 5.3B2B2 -- Release-Gated AI Runtime Integration).
 
 Disabled by default: get_active_ai_model_version() resolves the active
 model version only from Settings.AI_INFERENCE_ENABLED/
 AI_ACTIVE_MODEL_VERSION (both server configuration, never a client
-input) through app.services.ai_runtime_service -- no model_versions
-directory scan, no newest-version fallback, and no environment variable
-read anywhere in this module directly. The production/default
-Settings object leaves AI_INFERENCE_ENABLED False, so the
-production/default application remains unavailable (503) until a
-future controlled activation phase explicitly sets both fields.
+input) through app.services.ai_runtime_service -- no model_versions or
+model_releases directory scan, no newest-version fallback, and no
+environment variable read anywhere in this module directly. The
+production/default Settings object leaves AI_INFERENCE_ENABLED False,
+so the production/default application remains unavailable (503) until a
+future controlled activation phase explicitly sets both fields AND an
+approved release record exists for the configured version.
 
 Every route is read-only: no database persistence, no prediction
 history, no automatic alert decision, and no risk-score/alert-status
 mutation exists anywhere in this module. The server alone controls the
 active model version -- no request body, query string, path parameter,
-header, or cookie can ever select one, and there is no activation or
-cache-reset endpoint of any kind.
+header, or cookie can ever select one, and there is no activation,
+release, or cache-reset endpoint of any kind. This module never loads a
+release record or a model artifact directly -- it depends only on the
+app.services.ai_runtime_service boundary (load_active_ai_model()),
+which is itself release-gated.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -45,7 +50,7 @@ from app.schemas.ai_inference import (
 )
 from app.services.ai_inference_service import run_ai_explanation, run_ai_prediction
 from app.services.ai_runtime_service import (
-    ARTIFACT_LOAD_ERRORS,
+    ACTIVE_MODEL_LOAD_ERRORS,
     RUNTIME_STATUS_UNAVAILABLE,
     AIActivationConfigurationError,
     build_ai_runtime_health,
@@ -85,19 +90,22 @@ def _unavailable_error() -> HTTPException:
 def get_active_ai_model(
     model_version: str | None = Depends(get_active_ai_model_version),
 ) -> LoadedModelArtifact:
-    """Loads the server-selected model version only through the cached
-    trusted loader (app.services.ai_runtime_service.load_active_ai_model(),
-    itself backed only by load_model_artifact()). Returns a safe 503
-    (never a raw loader exception or a filesystem path) both when no
-    version is active and when the active version fails to load; never
-    calls the loader at all when no version is active, and never falls
-    back to another version."""
+    """Loads the server-selected model version only through the cached,
+    release-gated loader (app.services.ai_runtime_service.
+    load_active_ai_model(), itself backed only by load_released_model()
+    -- never a direct load_released_model() or load_model_artifact()
+    call from this module). Returns the same safe 503 (never a raw
+    loader exception, a filesystem path, or which specific release/
+    artifact check failed) whether no version is active, no release
+    record exists, the release record is invalid or mismatched, or the
+    artifact itself fails to load; never calls the loader at all when no
+    version is active, and never falls back to another version."""
     if model_version is None:
         raise _unavailable_error()
 
     try:
         return load_active_ai_model(model_version)
-    except ARTIFACT_LOAD_ERRORS as exc:
+    except ACTIVE_MODEL_LOAD_ERRORS as exc:
         raise _unavailable_error() from exc
 
 
