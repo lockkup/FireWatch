@@ -1,3 +1,21 @@
+"""Process-local database Engine/sessionmaker reuse (Phase 6.1B1 --
+Process-Local Database Engine and Session Factory Reuse).
+
+Before this phase, get_db() -> get_session_factory() -> get_engine()
+built a brand-new SQLAlchemy Engine (and therefore a brand-new
+connection pool) on every call -- once per HTTP request, and once per
+worker-process startup. This module now caches exactly one Engine and
+one sessionmaker per already-validated database target
+(DATABASE_URL/DATABASE_NAME pair) for the lifetime of the process, via
+two private functools.lru_cache-wrapped helpers keyed only by those two
+immutable primitive strings -- never by a Settings object itself (which
+is not a stable cache key). assert_firewatch_database() always runs
+before either cache is ever consulted, so an unvalidated or unsafe
+target is never cached. Every request still gets its own independent
+Session -- only the Engine and sessionmaker are shared.
+"""
+
+from functools import lru_cache
 from typing import Iterator
 
 from fastapi import Depends
@@ -9,6 +27,8 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.constants import REQUIRED_DATABASE_NAME
+
+_RESOURCE_CACHE_MAXSIZE = 8
 
 
 class Base(DeclarativeBase):
@@ -76,21 +96,67 @@ def assert_firewatch_database(settings: Settings | None = None) -> None:
         )
 
 
-def get_engine(settings: Settings | None = None) -> Engine:
-    """Build a SQLAlchemy engine for firewatch_db.
+@lru_cache(maxsize=_RESOURCE_CACHE_MAXSIZE)
+def _cached_engine(database_url: str, database_name: str) -> Engine:
+    """Builds exactly one Engine per (database_url, database_name) pair
+    for the lifetime of this process. Only ever called with an already-
+    validated target -- get_engine() always runs
+    assert_firewatch_database() first, so an unsafe or malformed target
+    is never cached here. database_name is not read by this function;
+    it is part of the cache key only so a URL/name pair that somehow
+    disagrees (impossible after assert_firewatch_database's own equality
+    check) can never alias another pair's cached Engine.
 
-    Validates the target database before creating the engine. Creating
-    an engine does not open a connection by itself (SQLAlchemy engines
-    are lazy) — no connection is made anywhere in Phase 1.
+    functools.lru_cache never caches a raised exception -- if
+    create_engine() itself ever raises, this call is retried (and
+    create_engine() invoked again) on the next attempt, never left in a
+    half-cached state. Creating an Engine does not open a connection by
+    itself (SQLAlchemy engines are lazy) -- no connection is made by
+    populating this cache.
+    """
+    return create_engine(database_url, pool_pre_ping=True)
+
+
+def get_engine(settings: Settings | None = None) -> Engine:
+    """Returns the process-local, cached SQLAlchemy engine for
+    firewatch_db, building it lazily on the first call for a given
+    validated target and reusing that identical Engine (and its
+    connection pool) on every subsequent call with the same target.
+
+    Validates the target database before ever consulting the cache --
+    an unvalidated target is never looked up or cached. Different
+    validated targets (a different DATABASE_URL or DATABASE_NAME) each
+    receive their own Engine; no database is ever created at import
+    time -- only on first use, exactly as before this phase.
     """
     settings = settings or get_settings()
     assert_firewatch_database(settings)
-    return create_engine(settings.DATABASE_URL, pool_pre_ping=True)
+    return _cached_engine(settings.DATABASE_URL, settings.DATABASE_NAME)
+
+
+@lru_cache(maxsize=_RESOURCE_CACHE_MAXSIZE)
+def _cached_session_factory(database_url: str, database_name: str) -> sessionmaker:
+    """Builds exactly one sessionmaker per (database_url, database_name)
+    pair, bound to that same pair's _cached_engine() result -- so a
+    sessionmaker for one target always binds to that target's own
+    Engine, never another target's. Only ever called with an already-
+    validated target, and never caches a raised exception, for the same
+    reasons as _cached_engine(). Building a sessionmaker opens no
+    connection."""
+    engine = _cached_engine(database_url, database_name)
+    return sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
 def get_session_factory(settings: Settings | None = None) -> sessionmaker:
-    engine = get_engine(settings)
-    return sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    """Returns the process-local, cached sessionmaker for firewatch_db,
+    bound to the same reused Engine get_engine() returns for the same
+    validated target. Never constructs or caches an actual Session --
+    only the sessionmaker factory itself is shared; every caller (each
+    HTTP request via get_db(), or a worker process at startup) still
+    creates its own independent Session by calling this sessionmaker."""
+    settings = settings or get_settings()
+    assert_firewatch_database(settings)
+    return _cached_session_factory(settings.DATABASE_URL, settings.DATABASE_NAME)
 
 
 def get_db(settings: Settings = Depends(get_settings)) -> Iterator[Session]:
