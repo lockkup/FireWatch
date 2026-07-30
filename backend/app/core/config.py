@@ -1,5 +1,7 @@
+import ipaddress
 import re
 from functools import lru_cache
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -10,6 +12,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 _SAFE_COOKIE_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 _ALLOWED_SAMESITE_VALUES = ("lax", "strict", "none")
 
+# Production startup safety gate (Phase 6.1B2 -- Production Startup
+# Configuration Safety Gate). PRODUCTION_ENVIRONMENT is the one normalized
+# APP_ENV value that triggers the production-only requirements enforced by
+# validate_startup_settings() below -- every other allowed value preserves
+# today's development/test flexibility unchanged.
+PRODUCTION_ENVIRONMENT = "production"
+_ALLOWED_APP_ENV_VALUES = ("development", "test", "testing", "staging", PRODUCTION_ENVIRONMENT)
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -18,6 +28,19 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     APP_DEBUG: bool = True
     APP_TIMEZONE: str = "Asia/Bangkok"
+
+    @field_validator("APP_ENV")
+    @classmethod
+    def _normalize_app_env(cls, value: str) -> str:
+        # Normalization only -- deliberately never raises here. Pydantic's
+        # own ValidationError formatting always includes the raw
+        # `input_value` regardless of this validator's own message text,
+        # which would leak a rejected raw APP_ENV value (Phase 6.1B2
+        # section F.4 forbids this). The blank/unknown-value rejection
+        # itself happens only in validate_startup_settings() below, which
+        # raises the fully-controlled UnsafeStartupConfigurationError
+        # instead.
+        return value.strip().lower()
 
     API_PREFIX: str = "/api"
 
@@ -181,6 +204,137 @@ class Settings(BaseSettings):
         return value.strip()
 
 
+class UnsafeStartupConfigurationError(RuntimeError):
+    """Raised when a production-bound Settings object fails the startup
+    safety gate (Phase 6.1B2 -- Production Startup Configuration Safety
+    Gate). Never includes a secret, credential, cookie value, or a
+    complete configured URL -- only the offending setting's field name
+    and the required safety condition."""
+
+
+def _is_loopback_or_unspecified_host(hostname: str) -> bool:
+    """Pure string/IP-literal parsing only -- never a DNS lookup or
+    network call. hostname is already lowercased by
+    urllib.parse.SplitResult.hostname."""
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return True
+    try:
+        parsed_ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        return False
+    return parsed_ip.is_loopback or parsed_ip.is_unspecified
+
+
+def _parse_required_https_url(value: str, *, field_name: str) -> SplitResult:
+    stripped = value.strip()
+    if not stripped:
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must be a nonblank absolute HTTPS URL when APP_ENV is production"
+        )
+    if any(character.isspace() for character in stripped):
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must not contain whitespace when APP_ENV is production"
+        )
+
+    parsed = urlsplit(stripped)
+
+    if parsed.scheme != "https":
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must use the https scheme when APP_ENV is production"
+        )
+    if not parsed.hostname:
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must include a hostname when APP_ENV is production"
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must not include user or password information when APP_ENV is production"
+        )
+    if "*" in parsed.hostname:
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must not use a wildcard hostname when APP_ENV is production"
+        )
+    if _is_loopback_or_unspecified_host(parsed.hostname):
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must not target a loopback or localhost host when APP_ENV is production"
+        )
+    if parsed.fragment:
+        raise UnsafeStartupConfigurationError(
+            f"{field_name} must not include a URL fragment when APP_ENV is production"
+        )
+
+    return parsed
+
+
+def _validate_production_frontend_origin(value: str) -> None:
+    stripped = value.strip()
+    if "," in stripped:
+        raise UnsafeStartupConfigurationError(
+            "FRONTEND_ORIGIN must be exactly one origin (no comma-separated list) when APP_ENV is production"
+        )
+
+    parsed = _parse_required_https_url(stripped, field_name="FRONTEND_ORIGIN")
+
+    if parsed.query:
+        raise UnsafeStartupConfigurationError(
+            "FRONTEND_ORIGIN must not include a query string when APP_ENV is production"
+        )
+    if parsed.path not in ("", "/"):
+        raise UnsafeStartupConfigurationError(
+            "FRONTEND_ORIGIN must not include a non-root path when APP_ENV is production"
+        )
+
+
+def _validate_production_frontend_url(value: str) -> None:
+    parsed = _parse_required_https_url(value, field_name="FRONTEND_URL")
+
+    if parsed.query:
+        raise UnsafeStartupConfigurationError(
+            "FRONTEND_URL must not include a query string when APP_ENV is production"
+        )
+
+
+def validate_startup_settings(settings: Settings) -> None:
+    """Pure production startup safety gate (Phase 6.1B2 section E).
+
+    Accepts an already-created Settings object, never mutates it, and
+    performs no file, environment-variable, database, or network access
+    -- only plain attribute reads and stdlib URL/IP-literal parsing.
+
+    settings.APP_ENV is already whitespace-stripped and lowercased by
+    Settings._normalize_app_env(), but never validated against the
+    allowed set there (raising inside that Pydantic field_validator
+    would leak the raw rejected value through Pydantic's own
+    ValidationError formatting) -- so a blank or unrecognized value is
+    rejected here first, unconditionally, before any environment check,
+    so an unknown spelling can never silently bypass the production
+    gate below.
+
+    Returns None once APP_ENV is confirmed valid and is not
+    "production" -- development, test, testing, and staging keep
+    today's flexibility (APP_DEBUG=True, AUTH_COOKIE_SECURE=False, and
+    localhost HTTP frontend values all remain allowed). When APP_ENV is
+    "production", raises UnsafeStartupConfigurationError (never
+    including a secret, a credential, or a complete configured URL) for
+    the first unsafe setting found."""
+    if settings.APP_ENV not in _ALLOWED_APP_ENV_VALUES:
+        raise UnsafeStartupConfigurationError(f"APP_ENV must be one of {_ALLOWED_APP_ENV_VALUES}")
+
+    if settings.APP_ENV != PRODUCTION_ENVIRONMENT:
+        return
+
+    if settings.APP_DEBUG:
+        raise UnsafeStartupConfigurationError("APP_DEBUG must be false when APP_ENV is production")
+
+    if not settings.AUTH_COOKIE_SECURE:
+        raise UnsafeStartupConfigurationError("AUTH_COOKIE_SECURE must be true when APP_ENV is production")
+
+    _validate_production_frontend_origin(settings.FRONTEND_ORIGIN)
+    _validate_production_frontend_url(settings.FRONTEND_URL)
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    validate_startup_settings(settings)
+    return settings
