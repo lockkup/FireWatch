@@ -40,7 +40,7 @@ from typing import Callable
 
 from app.core.config import get_settings
 from app.core.database import assert_firewatch_database, get_session_factory
-from app.core.logging_config import configure_logging
+from app.core.logging_config import configure_logging, log_event, log_safe_exception
 from app.services.hotspot_ingestion_orchestrator import CycleResult, HotspotIngestionOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -111,6 +111,41 @@ def _safe_summary(result: CycleResult) -> str:
     )
 
 
+def _close_session_safely(orchestrator: HotspotIngestionOrchestrator, *, rollback_first: bool) -> None:
+    """Closes the orchestrator's Session exactly once, so no Session
+    ever survives across a worker sleep interval or gets reused by a
+    later cycle (Phase 6.1D -- Worker Reliability Hardening).
+
+    Uses getattr(..., None) rather than assuming every orchestrator
+    exposes a Session -- a test double (e.g. a bare stand-in object with
+    no `_db` attribute) is safely a no-op here, never an AttributeError.
+    HotspotIngestionOrchestrator.run_cycle() already rolls back its own
+    Session internally for any exception it catches itself; rollback_first
+    here is a defensive second layer only for the narrow window an
+    exception could escape from outside that internal try/except (e.g. a
+    failure in an early commit before the cycle's own try block begins) --
+    rolling back an already-rolled-back Session is a safe no-op.
+
+    Never lets a rollback or close failure replace the original cycle
+    outcome/exception -- both are individually guarded and reported only
+    through the existing Phase 6.1C safe exception helper, under a
+    distinct event name from the five required lifecycle events."""
+    db = getattr(orchestrator, "_db", None)
+    if db is None:
+        return
+
+    if rollback_first:
+        try:
+            db.rollback()
+        except Exception as exc:
+            log_safe_exception(logger, "worker.session.rollback_failed", exc)
+
+    try:
+        db.close()
+    except Exception as exc:
+        log_safe_exception(logger, "worker.session.close_failed", exc)
+
+
 def run_loop(
     *,
     build_orchestrator_fn: Callable[[], HotspotIngestionOrchestrator] = build_orchestrator,
@@ -121,7 +156,22 @@ def run_loop(
 ) -> int:
     """The actual loop. Every side-effecting dependency is injectable so
     automated tests never perform real I/O, never touch a real
-    database, and never actually sleep."""
+    database, and never actually sleep.
+
+    Phase 6.1D -- Worker Reliability Hardening: build_orchestrator_fn is
+    called once before the loop exactly as before this phase -- a
+    failure there is still a startup/configuration failure, mapped to
+    EXIT_CONFIGURATION_FAILURE before the loop is ever entered, and
+    install_shutdown_handler()'s placement is unchanged. It is then
+    called again after every completed cycle's sleep (never before or
+    during sleep), so each cycle always runs against a freshly
+    constructed Session from the same cached session factory -- never
+    one carried across a sleep interval, and never one reused after a
+    failed cycle. The current cycle's Session is always closed (rolled
+    back first if a transaction may still be active) before the loop
+    either sleeps or returns -- see _close_session_safely(). No cycle's
+    database mutation is ever automatically retried; only individual
+    FIRMS HTTP attempts retry, entirely inside FirmsClient."""
     effective_interval_minutes = (
         get_settings().HOTSPOT_FETCH_INTERVAL_MINUTES if interval_minutes is None else interval_minutes
     )
@@ -137,29 +187,57 @@ def run_loop(
         logger.error("Startup failed (%s); refusing to run.", type(exc).__name__)
         return EXIT_CONFIGURATION_FAILURE
 
+    log_event(logger, "worker.started", "worker started")
+
     if not once:
         install_shutdown_handler()
 
     while True:
-        try:
-            result = asyncio.run(run_cycle_fn(orchestrator))
-            logger.info(_safe_summary(result))
-            exit_code = _OUTCOME_TO_EXIT_CODE.get(result.runner_outcome, EXIT_OPERATIONAL_FAILURE)
-        except ShutdownRequested:
-            logger.info("Shutdown requested during cycle execution; exiting.")
-            return EXIT_OPERATIONAL_FAILURE if once else EXIT_SUCCESS
-        except Exception as exc:
-            logger.error("Cycle failed unexpectedly (%s).", type(exc).__name__)
-            exit_code = EXIT_OPERATIONAL_FAILURE
+        exit_code = EXIT_OPERATIONAL_FAILURE
+
+        if orchestrator is None:
+            # The post-sleep rebuild for this iteration already failed
+            # (see the bottom of the previous iteration below) -- already
+            # logged as worker.cycle.failed there; there is no Session to
+            # run a cycle against, and nothing here is retried.
+            pass
+        else:
+            try:
+                result = asyncio.run(run_cycle_fn(orchestrator))
+                logger.info(_safe_summary(result))
+                log_event(logger, "worker.cycle.completed", "worker cycle completed")
+                exit_code = _OUTCOME_TO_EXIT_CODE.get(result.runner_outcome, EXIT_OPERATIONAL_FAILURE)
+                _close_session_safely(orchestrator, rollback_first=False)
+            except ShutdownRequested:
+                _close_session_safely(orchestrator, rollback_first=True)
+                logger.info("Shutdown requested during cycle execution; exiting.")
+                log_event(logger, "worker.stopped", "worker stopped")
+                return EXIT_OPERATIONAL_FAILURE if once else EXIT_SUCCESS
+            except Exception as exc:
+                logger.error("Cycle failed unexpectedly (%s).", type(exc).__name__)
+                log_safe_exception(logger, "worker.cycle.failed", exc)
+                exit_code = EXIT_OPERATIONAL_FAILURE
+                _close_session_safely(orchestrator, rollback_first=True)
+
+        log_event(logger, "worker.heartbeat", "worker heartbeat")
 
         if once:
+            log_event(logger, "worker.stopped", "worker stopped")
             return exit_code
 
         try:
             sleep_fn(effective_interval_minutes * 60)
         except ShutdownRequested:
             logger.info("Shutdown requested; exiting cleanly.")
+            log_event(logger, "worker.stopped", "worker stopped")
             return EXIT_SUCCESS
+
+        try:
+            orchestrator = build_orchestrator_fn()
+        except Exception as exc:
+            logger.error("Cycle failed unexpectedly (%s).", type(exc).__name__)
+            log_safe_exception(logger, "worker.cycle.failed", exc)
+            orchestrator = None
 
 
 def main(argv: list[str] | None = None) -> int:

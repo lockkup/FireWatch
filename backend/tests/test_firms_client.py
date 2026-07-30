@@ -49,6 +49,19 @@ def _settings(**overrides) -> Settings:
     return Settings(**defaults)
 
 
+class _FakeAsyncSleeper:
+    """Records each requested delay without ever actually waiting --
+    injected as FirmsClient's sleeper by _client_with() below so no
+    existing test in this file incurs a real retry-backoff delay now
+    that FirmsClient waits between retries (Phase 6.1D)."""
+
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+
+    async def __call__(self, seconds: float) -> None:
+        self.calls.append(seconds)
+
+
 class _RecordingTransport:
     """MockTransport-style handler that stores each request's URL (as a
     dummy-key URL, kept only in test-process memory -- never printed or
@@ -74,7 +87,7 @@ class _RecordingTransport:
 def _client_with(responses, *, settings: Settings | None = None) -> tuple[FirmsClient, _RecordingTransport]:
     recorder = _RecordingTransport(responses)
     transport = httpx.MockTransport(recorder)
-    client = FirmsClient(settings or _settings(), transport=transport)
+    client = FirmsClient(settings or _settings(), transport=transport, sleeper=_FakeAsyncSleeper())
     return client, recorder
 
 
