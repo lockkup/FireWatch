@@ -185,6 +185,72 @@ class Settings(BaseSettings):
             )
         return self
 
+    # Bounded, process-local login rate limiting (Phase 6.1B3 -- Bounded
+    # Login Rate Limiting). An application-level defense layer only --
+    # never a claim of cross-process, cross-server, reverse-proxy, or CDN
+    # coordination (see app/core/login_rate_limiter.py). Defaults to
+    # enabled; validate_startup_settings() below refuses to start in
+    # production with this disabled, exactly like AUTH_COOKIE_SECURE.
+    AUTH_LOGIN_RATE_LIMIT_ENABLED: bool = True
+    AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 60
+    AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS: int = 30
+    AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS: int = 10
+    AUTH_LOGIN_RATE_LIMIT_BLOCK_SECONDS: int = 300
+    AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES: int = 10000
+
+    @field_validator(
+        "AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS",
+        "AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS",
+        "AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS",
+        "AUTH_LOGIN_RATE_LIMIT_BLOCK_SECONDS",
+        "AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_for_login_rate_limit_integer_fields(cls, value: object) -> object:
+        # mode="before" runs on the raw input, ahead of Pydantic's own
+        # int coercion -- bool is an int subclass, so an "after" check
+        # alone would already see 1/0 and could never tell a real
+        # integer apart from a passed-in True/False.
+        if isinstance(value, bool):
+            raise ValueError("this setting must be a plain integer, not a boolean")
+        return value
+
+    @field_validator("AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS")
+    @classmethod
+    def _validate_login_rate_limit_window_seconds(cls, value: int) -> int:
+        if not (1 <= value <= 3600):
+            raise ValueError("AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS must be between 1 and 3600")
+        return value
+
+    @field_validator("AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS")
+    @classmethod
+    def _validate_login_rate_limit_ip_max_attempts(cls, value: int) -> int:
+        if not (1 <= value <= 10000):
+            raise ValueError("AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS must be between 1 and 10000")
+        return value
+
+    @field_validator("AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS")
+    @classmethod
+    def _validate_login_rate_limit_username_max_attempts(cls, value: int) -> int:
+        if not (1 <= value <= 10000):
+            raise ValueError("AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS must be between 1 and 10000")
+        return value
+
+    @field_validator("AUTH_LOGIN_RATE_LIMIT_BLOCK_SECONDS")
+    @classmethod
+    def _validate_login_rate_limit_block_seconds(cls, value: int) -> int:
+        if not (1 <= value <= 86400):
+            raise ValueError("AUTH_LOGIN_RATE_LIMIT_BLOCK_SECONDS must be between 1 and 86400")
+        return value
+
+    @field_validator("AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES")
+    @classmethod
+    def _validate_login_rate_limit_max_entries(cls, value: int) -> int:
+        if not (100 <= value <= 100000):
+            raise ValueError("AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES must be between 100 and 100000")
+        return value
+
     # Controlled AI activation (Phase 5.3B2A -- Controlled AI Activation
     # Configuration and Runtime Health). Disabled by default -- no real
     # FireWatch model version has been trained, approved, or released,
@@ -328,6 +394,11 @@ def validate_startup_settings(settings: Settings) -> None:
 
     if not settings.AUTH_COOKIE_SECURE:
         raise UnsafeStartupConfigurationError("AUTH_COOKIE_SECURE must be true when APP_ENV is production")
+
+    if not settings.AUTH_LOGIN_RATE_LIMIT_ENABLED:
+        raise UnsafeStartupConfigurationError(
+            "AUTH_LOGIN_RATE_LIMIT_ENABLED must be true when APP_ENV is production"
+        )
 
     _validate_production_frontend_origin(settings.FRONTEND_ORIGIN)
     _validate_production_frontend_url(settings.FRONTEND_URL)

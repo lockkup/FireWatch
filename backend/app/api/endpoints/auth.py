@@ -4,6 +4,12 @@ from sqlalchemy.orm import Session
 from app.api.deps import extract_audit_context, generic_auth_error, get_current_user, persistence_error
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
+from app.core.login_rate_limiter import (
+    LoginRateLimiter,
+    LoginRateLimiterCapacityError,
+    LoginRateLimitExceeded,
+    get_login_rate_limiter,
+)
 from app.core.security import (
     GENERIC_CSRF_FAILURE_MESSAGE,
     AuthenticationError,
@@ -22,9 +28,33 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 _CSRF_HEADER_NAME = "x-csrf-token"
 
+_RATE_LIMIT_MESSAGE = "Too many login attempts. Please try again later."
+_RATE_LIMIT_UNAVAILABLE_MESSAGE = "Login is temporarily unavailable. Please try again later."
+
 
 def _csrf_error() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=GENERIC_CSRF_FAILURE_MESSAGE)
+
+
+def _rate_limited_error(retry_after_seconds: int) -> HTTPException:
+    """HTTP 429 -- deliberately never the same response as
+    generic_auth_error()'s 401, so a client can distinguish "try again
+    later" from "invalid credentials" without this response ever
+    revealing which bucket (source or username) triggered the block, the
+    username's existence, or any attempt count."""
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=_RATE_LIMIT_MESSAGE,
+        headers={"Retry-After": str(retry_after_seconds), "Cache-Control": "no-store"},
+    )
+
+
+def _rate_limiter_unavailable_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=_RATE_LIMIT_UNAVAILABLE_MESSAGE,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _validate_login_origin(request: Request, settings: Settings) -> None:
@@ -34,12 +64,33 @@ def _validate_login_origin(request: Request, settings: Settings) -> None:
     an exact Origin match against the configured, non-wildcard
     FRONTEND_ORIGIN. A request with no Origin header at all (a non-browser
     client: curl, server-to-server tooling, or a test) is not rejected by
-    this check -- only a *present but mismatched* Origin is."""
+    this check -- only a *present but mismatched* Origin is. Runs before
+    rate limiting (see login() below), so a cross-origin rejection never
+    consumes rate-limit quota."""
     origin = request.headers.get("origin")
     if origin is None:
         return
     if origin != settings.FRONTEND_ORIGIN:
         raise generic_auth_error()
+
+
+def _enforce_login_rate_limit(request: Request, username: str, limiter: LoginRateLimiter) -> None:
+    """Checks and consumes the source-identifier bucket (only when
+    Request.client.host is actually available -- never a forwarding
+    header, and never a shared "unknown source" bucket when it is
+    missing) and then the normalized-username bucket, each as one atomic
+    operation on the limiter. Raises a safe 429/503 and stops immediately
+    -- before AuthService is ever constructed, so a blocked or
+    capacity-exhausted request never performs Argon2 verification or
+    queries the user repository."""
+    try:
+        if request.client is not None and request.client.host:
+            limiter.check_and_consume_source(request.client.host)
+        limiter.check_and_consume_username(username)
+    except LoginRateLimitExceeded as exc:
+        raise _rate_limited_error(exc.retry_after_seconds) from exc
+    except LoginRateLimiterCapacityError as exc:
+        raise _rate_limiter_unavailable_error() from exc
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -51,6 +102,11 @@ def login(
     settings: Settings = Depends(get_settings),
 ) -> LoginResponse:
     _validate_login_origin(request, settings)
+
+    limiter: LoginRateLimiter | None = None
+    if settings.AUTH_LOGIN_RATE_LIMIT_ENABLED:
+        limiter = get_login_rate_limiter(settings)
+        _enforce_login_rate_limit(request, payload.username, limiter)
 
     service = AuthService(db, settings=settings)
     try:
@@ -65,6 +121,14 @@ def login(
         raise generic_auth_error() from exc
     except AuthPersistenceError as exc:
         raise persistence_error() from exc
+
+    # A successful login clears only the username bucket -- the source
+    # bucket is deliberately preserved (Phase 6.1B3 section H): a client
+    # with valid credentials must not be able to create unlimited
+    # sessions or perform unlimited Argon2/database work from one
+    # source.
+    if limiter is not None:
+        limiter.clear_username(payload.username)
 
     max_age_seconds = settings.AUTH_SESSION_HOURS * 3600
     response.set_cookie(

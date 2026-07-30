@@ -158,6 +158,22 @@ def test_production_auth_cookie_secure_true_accepted():
     validate_startup_settings(_production_safe_settings(AUTH_COOKIE_SECURE=True))
 
 
+def test_production_rejects_disabled_login_rate_limiter():
+    # Phase 6.1B3 -- Bounded Login Rate Limiting extends the same
+    # production startup gate: production may not disable the limiter.
+    with pytest.raises(UnsafeStartupConfigurationError):
+        validate_startup_settings(_production_safe_settings(AUTH_LOGIN_RATE_LIMIT_ENABLED=False))
+
+
+def test_production_accepts_enabled_login_rate_limiter():
+    validate_startup_settings(_production_safe_settings(AUTH_LOGIN_RATE_LIMIT_ENABLED=True))
+
+
+def test_development_permits_explicit_login_rate_limiter_disable():
+    settings = Settings(_env_file=None, APP_ENV="development", AUTH_LOGIN_RATE_LIMIT_ENABLED=False)
+    validate_startup_settings(settings)
+
+
 def test_error_identifies_app_debug_without_exposing_unrelated_values():
     settings = _production_safe_settings(APP_DEBUG=True)
     with pytest.raises(UnsafeStartupConfigurationError) as excinfo:
