@@ -531,9 +531,34 @@ def test_active_blocked_entries_are_not_evicted():
     with pytest.raises(LoginRateLimitExceeded):
         limiter.check_and_consume_username("u1")  # now blocked_until = now + 300
     limiter.check_and_consume_username("u2")
-    clock.advance(60)  # u1 still actively blocked (300s), u2 within window
+    clock.advance(1)  # u1 still actively blocked (300s); u2 still fresh (well within the window)
     with pytest.raises(LoginRateLimiterCapacityError):
         limiter.check_and_consume_username("u3")
+    # u1 must not have been evicted merely because it is the oldest entry.
+    assert limiter.username_key("u1") in limiter._buckets
+
+
+def test_expired_inactive_entry_behind_a_blocked_entry_is_reclaimed():
+    # Phase 6.1B3R repair (Defect 2): an actively blocked oldest entry
+    # must not prevent an expired, genuinely inactive entry located
+    # later within the bounded cleanup scan from being reclaimed.
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(max_entries=2, username_max_attempts=1, window_seconds=60, block_seconds=1000), clock=clock
+    )
+    limiter.check_and_consume_username("blocked-user")
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_username("blocked-user")  # blocked_until = now + 1000
+    clock.advance(1)
+    limiter.check_and_consume_username("inactive-user")
+
+    clock.advance(61)  # inactive-user's window (60s) has elapsed; blocked-user's block (1000s) has not
+    limiter.check_and_consume_username("new-user")  # must not raise LoginRateLimiterCapacityError
+
+    assert limiter.username_key("blocked-user") in limiter._buckets
+    assert limiter.username_key("inactive-user") not in limiter._buckets
+    assert limiter.username_key("new-user") in limiter._buckets
+    assert len(limiter._buckets) == 2
 
 
 def test_exhausted_capacity_fails_closed():
@@ -626,3 +651,587 @@ def test_no_http_reset_function_exists():
     source = inspect.getsource(login_rate_limiter)
     for forbidden in ("reset_login_rate_limiter", "@router", "APIRouter", "def reset("):
         assert forbidden not in source
+
+
+# =========================================================================
+# Phase 6.1B3R -- Atomic Dual-Bucket Login Rate Limit Repair
+# =========================================================================
+
+
+class _CountingLock:
+    """A drop-in replacement for threading.Lock() that counts how many
+    times it is entered as a context manager -- used to prove
+    check_and_consume_login() acquires the lock exactly once per call."""
+
+    def __init__(self) -> None:
+        self.enter_count = 0
+        self._real = threading.Lock()
+
+    def __enter__(self):
+        self.enter_count += 1
+        self._real.acquire()
+        return self
+
+    def __exit__(self, *exc_info) -> bool:
+        self._real.release()
+        return False
+
+
+class _CountingClock(FakeClock):
+    """A FakeClock that also counts how many times it is called."""
+
+    def __init__(self, start: float = 1_000.0) -> None:
+        super().__init__(start)
+        self.call_count = 0
+
+    def __call__(self) -> float:
+        self.call_count += 1
+        return super().__call__()
+
+
+# ---- Atomic operation (items 1-10) -----------------------------------------
+
+
+def test_combined_operation_acquires_lock_once():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+    counting_lock = _CountingLock()
+    limiter._lock = counting_lock
+
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert counting_lock.enter_count == 1
+
+
+def test_combined_operation_reads_clock_once():
+    clock = _CountingClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert clock.call_count == 1
+
+
+def test_combined_operation_runs_cleanup_once(monkeypatch):
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+    calls = []
+    original = limiter._cleanup_locked
+
+    def _spy(now):
+        calls.append(now)
+        return original(now)
+
+    monkeypatch.setattr(limiter, "_cleanup_locked", _spy)
+
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert len(calls) == 1
+
+
+def test_combined_operation_does_not_call_separate_public_methods(monkeypatch):
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+    calls = []
+    monkeypatch.setattr(limiter, "check_and_consume_source", lambda *a, **k: calls.append("source"))
+    monkeypatch.setattr(limiter, "check_and_consume_username", lambda *a, **k: calls.append("username"))
+
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert calls == []
+
+
+def test_both_allowed_buckets_are_consumed_together():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert limiter.source_key("203.0.113.5") in limiter._buckets
+    assert limiter.username_key("alice") in limiter._buckets
+    assert len(limiter._buckets) == 2
+
+
+def test_missing_source_consumes_username_only_via_combined_operation():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+
+    limiter.check_and_consume_login(source_identifier=None, username="alice")
+
+    assert limiter.username_key("alice") in limiter._buckets
+    assert len(limiter._buckets) == 1
+
+
+def test_blank_source_does_not_create_a_shared_unknown_bucket():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(), clock=clock)
+
+    limiter.check_and_consume_login(source_identifier="", username="alice")
+    limiter.check_and_consume_login(source_identifier=None, username="bob")
+
+    assert len(limiter._buckets) == 2
+    assert limiter.username_key("alice") in limiter._buckets
+    assert limiter.username_key("bob") in limiter._buckets
+
+
+# ---- No partial mutation (items 11-26) --------------------------------------
+
+
+def test_active_source_block_leaves_username_bucket_unchanged():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    username_bucket = limiter._buckets[limiter.username_key("alice")]
+    attempts_before = list(username_bucket.attempts)
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert list(username_bucket.attempts) == attempts_before
+
+
+def test_active_source_block_does_not_create_missing_username_bucket():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="brand-new-user")
+
+    assert limiter.username_key("brand-new-user") not in limiter._buckets
+
+
+def test_active_username_block_leaves_source_bucket_unchanged():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(username_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    source_bucket = limiter._buckets[limiter.source_key("203.0.113.5")]
+    attempts_before = list(source_bucket.attempts)
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert list(source_bucket.attempts) == attempts_before
+
+
+def test_active_username_block_does_not_create_missing_source_bucket():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(username_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier=None, username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.99", username="alice")
+
+    assert limiter.source_key("203.0.113.99") not in limiter._buckets
+
+
+def test_source_threshold_breach_does_not_consume_username():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, username_max_attempts=100), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    username_bucket = limiter._buckets[limiter.username_key("alice")]
+    attempts_before = list(username_bucket.attempts)
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert list(username_bucket.attempts) == attempts_before
+
+
+def test_source_threshold_breach_does_not_create_missing_username():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, username_max_attempts=100), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="brand-new-user-2")
+
+    assert limiter.username_key("brand-new-user-2") not in limiter._buckets
+
+
+def test_username_threshold_breach_does_not_consume_source():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=100, username_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    source_bucket = limiter._buckets[limiter.source_key("203.0.113.5")]
+    attempts_before = list(source_bucket.attempts)
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert list(source_bucket.attempts) == attempts_before
+
+
+def test_username_threshold_breach_does_not_create_missing_source():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=100, username_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier=None, username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.77", username="alice")
+
+    assert limiter.source_key("203.0.113.77") not in limiter._buckets
+
+
+def test_both_threshold_breach_sets_both_blocks_correctly():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, username_max_attempts=1, block_seconds=45), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded) as excinfo:
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert excinfo.value.retry_after_seconds == 45
+    source_bucket = limiter._buckets[limiter.source_key("203.0.113.5")]
+    username_bucket = limiter._buckets[limiter.username_key("alice")]
+    assert source_bucket.blocked_until == pytest.approx(1000.0 + 45)
+    assert username_bucket.blocked_until == pytest.approx(1000.0 + 45)
+
+
+def test_capacity_failure_with_two_missing_keys_creates_neither_key():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(max_entries=1), clock=clock)
+
+    with pytest.raises(LoginRateLimiterCapacityError):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert limiter.source_key("203.0.113.5") not in limiter._buckets
+    assert limiter.username_key("alice") not in limiter._buckets
+    assert len(limiter._buckets) == 0
+
+
+def test_capacity_failure_with_one_existing_and_one_missing_key_does_not_consume_existing():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(max_entries=1, ip_max_attempts=100), clock=clock)
+    limiter.check_and_consume_login(source_identifier=None, username="existing-user")
+    existing_bucket = limiter._buckets[limiter.username_key("existing-user")]
+    attempts_before = list(existing_bucket.attempts)
+    last_seen_before = existing_bucket.last_seen
+
+    with pytest.raises(LoginRateLimiterCapacityError):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="existing-user")
+
+    assert list(existing_bucket.attempts) == attempts_before
+    assert existing_bucket.last_seen == last_seen_before
+
+
+def test_capacity_failure_appends_no_timestamp():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(max_entries=1), clock=clock)
+
+    with pytest.raises(LoginRateLimiterCapacityError):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert len(limiter._buckets) == 0
+
+
+def test_capacity_failure_sets_no_new_block():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(max_entries=1), clock=clock)
+
+    with pytest.raises(LoginRateLimiterCapacityError):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert all(bucket.blocked_until is None for bucket in limiter._buckets.values())
+
+
+def test_combined_blocked_attempt_does_not_extend_blocked_until():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, block_seconds=30), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    source_bucket = limiter._buckets[limiter.source_key("203.0.113.5")]
+    first_blocked_until = source_bucket.blocked_until
+
+    clock.advance(10)
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert source_bucket.blocked_until == first_blocked_until
+
+
+def test_combined_retry_after_is_positive_integer():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, block_seconds=30), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded) as excinfo:
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert isinstance(excinfo.value.retry_after_seconds, int)
+    assert excinfo.value.retry_after_seconds > 0
+
+
+def test_conservative_retry_after_covers_all_active_blocks():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, username_max_attempts=1, block_seconds=100), clock=clock)
+
+    # Block source "A" at t=1000 (blocked_until = 1100).
+    limiter.check_and_consume_login(source_identifier="A", username="alice")
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="A", username="bob")
+
+    # Block username "alice" separately, later, at t=1050 (blocked_until = 1150).
+    clock.advance(50)
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_login(source_identifier="B", username="alice")
+
+    # Source "A" (until 1100) and username "alice" (until 1150) are now
+    # simultaneously blocked with DIFFERENT remaining durations.
+    with pytest.raises(LoginRateLimitExceeded) as excinfo:
+        limiter.check_and_consume_login(source_identifier="A", username="alice")
+
+    # retry_after must reflect the later (more conservative) deadline.
+    assert excinfo.value.retry_after_seconds == 100  # 1150 - 1050
+
+
+# ---- Concurrency (items 27-32) ----------------------------------------------
+
+
+def test_no_thread_can_interleave_between_source_and_username_evaluation():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(ip_max_attempts=1000, username_max_attempts=1000, max_entries=10000), clock=clock
+    )
+    errors = []
+
+    def _worker(n):
+        try:
+            for i in range(20):
+                limiter.check_and_consume_login(source_identifier=f"203.0.113.{n}", username=f"user-{n}-{i}")
+        except Exception as exc:  # noqa: BLE001 - captured for the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not any(t.is_alive() for t in threads)
+    assert errors == []
+
+
+def test_simultaneous_attempts_cannot_bypass_source_threshold():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(ip_max_attempts=10, username_max_attempts=10000, max_entries=10000), clock=clock
+    )
+    allowed: list[int] = []
+    blocked: list[int] = []
+    tally_lock = threading.Lock()
+
+    def _worker(n):
+        try:
+            limiter.check_and_consume_login(source_identifier="203.0.113.5", username=f"user-{n}")
+            with tally_lock:
+                allowed.append(1)
+        except LoginRateLimitExceeded:
+            with tally_lock:
+                blocked.append(1)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(50)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert sum(allowed) == 10
+    assert sum(blocked) == 40
+
+
+def test_simultaneous_attempts_cannot_bypass_username_threshold():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(ip_max_attempts=10000, username_max_attempts=10, max_entries=10000), clock=clock
+    )
+    allowed: list[int] = []
+    blocked: list[int] = []
+    tally_lock = threading.Lock()
+
+    def _worker(n):
+        try:
+            limiter.check_and_consume_login(source_identifier=f"203.0.113.{n}", username="shared-user")
+            with tally_lock:
+                allowed.append(1)
+        except LoginRateLimitExceeded:
+            with tally_lock:
+                blocked.append(1)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(50)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert sum(allowed) == 10
+    assert sum(blocked) == 40
+
+
+def test_simultaneous_attempts_preserve_no_partial_mutation_guarantees():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=5, username_max_attempts=5, max_entries=10000), clock=clock)
+
+    def _worker():
+        for _ in range(20):
+            try:
+                limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+            except LoginRateLimitExceeded:
+                pass
+
+    threads = [threading.Thread(target=_worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert limiter.source_key("203.0.113.5") in limiter._buckets
+    assert limiter.username_key("alice") in limiter._buckets
+    assert len(limiter._buckets) == 2
+
+
+def test_no_deadlock_occurs_in_concurrent_combined_operation():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(ip_max_attempts=1000, username_max_attempts=1000, max_entries=10000), clock=clock
+    )
+
+    def _worker(n):
+        for i in range(30):
+            try:
+                limiter.check_and_consume_login(source_identifier=f"203.0.113.{n}", username=f"user-{n}-{i}")
+            except LoginRateLimitExceeded:
+                pass
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not any(t.is_alive() for t in threads)
+
+
+def test_fake_monotonic_clock_combined_operation_remains_deterministic():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1, block_seconds=30), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    with pytest.raises(LoginRateLimitExceeded) as excinfo:
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    assert excinfo.value.retry_after_seconds == 30
+
+
+# ---- Cleanup (items 33-42; 33/34 covered above near the original cleanup tests) --
+
+
+def test_multiple_evictable_entries_within_scan_are_reclaimed():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(window_seconds=60, username_max_attempts=100, max_entries=100), clock=clock)
+    for i in range(5):
+        limiter.check_and_consume_username(f"user-{i}")
+    assert len(limiter._buckets) == 5
+
+    clock.advance(61)
+    limiter.check_and_consume_username("trigger")
+
+    assert len(limiter._buckets) == 1
+    assert limiter.username_key("trigger") in limiter._buckets
+
+
+def test_non_evictable_entry_does_not_stop_bounded_scan():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(
+        _policy(window_seconds=60, username_max_attempts=1, block_seconds=1000, max_entries=100), clock=clock
+    )
+    limiter.check_and_consume_username("blocked-user")
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_username("blocked-user")
+
+    clock.advance(1)
+    for i in range(3):
+        limiter.check_and_consume_login(source_identifier=None, username=f"expiring-{i}")
+
+    clock.advance(61)
+    limiter.check_and_consume_username("trigger")
+
+    assert limiter.username_key("blocked-user") in limiter._buckets
+    for i in range(3):
+        assert limiter.username_key(f"expiring-{i}") not in limiter._buckets
+    assert limiter.username_key("trigger") in limiter._buckets
+
+
+def test_cleanup_inspects_at_most_scan_limit_entries():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(window_seconds=60, username_max_attempts=100, max_entries=1000), clock=clock)
+    total_entries = login_rate_limiter._CLEANUP_SCAN_LIMIT + 5
+    for i in range(total_entries):
+        limiter.check_and_consume_username(f"user-{i}")
+
+    clock.advance(61)
+    limiter.check_and_consume_username("trigger")
+
+    remaining_old_entries = sum(
+        1 for i in range(total_entries) if limiter.username_key(f"user-{i}") in limiter._buckets
+    )
+    assert remaining_old_entries == total_entries - login_rate_limiter._CLEANUP_SCAN_LIMIT
+
+
+def test_entries_beyond_bounded_scan_are_not_inspected():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(window_seconds=60, username_max_attempts=100, max_entries=1000), clock=clock)
+    total_entries = login_rate_limiter._CLEANUP_SCAN_LIMIT + 2
+    for i in range(total_entries):
+        limiter.check_and_consume_username(f"user-{i}")
+    clock.advance(61)
+    limiter.check_and_consume_username("trigger")
+
+    assert limiter.username_key(f"user-{total_entries - 1}") in limiter._buckets
+    assert limiter.username_key(f"user-{total_entries - 2}") in limiter._buckets
+
+
+def test_cleanup_performs_no_full_cache_scan():
+    source = inspect.getsource(login_rate_limiter.LoginRateLimiter._cleanup_locked)
+    assert "_CLEANUP_SCAN_LIMIT" in source
+    assert "itertools.islice" in source
+
+
+# ---- Compatibility (items 43-48) --------------------------------------------
+
+
+def test_single_bucket_methods_retain_established_behavior():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(username_max_attempts=2), clock=clock)
+    limiter.check_and_consume_username("alice")
+    limiter.check_and_consume_username("alice")
+    with pytest.raises(LoginRateLimitExceeded):
+        limiter.check_and_consume_username("alice")
+
+
+def test_process_local_limitation_remains_documented():
+    source = inspect.getsource(login_rate_limiter)
+    assert "process-local" in source.lower()
+
+
+def test_forwarding_headers_remain_untrusted_in_source():
+    source = inspect.getsource(login_rate_limiter)
+    assert "never read or trusted" in source.lower()
+    for header_name in ("x-forwarded-for", "x-real-ip", "cf-connecting-ip"):
+        assert f'headers.get("{header_name}")' not in source.lower()
+
+
+def test_combined_operation_exposes_no_raw_source_username_digest_or_key():
+    clock = FakeClock()
+    limiter = LoginRateLimiter(_policy(ip_max_attempts=1), clock=clock)
+    limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+    key = limiter.source_key("203.0.113.5")
+
+    with pytest.raises(LoginRateLimitExceeded) as excinfo:
+        limiter.check_and_consume_login(source_identifier="203.0.113.5", username="alice")
+
+    message = str(excinfo.value)
+    assert "203.0.113.5" not in message
+    assert "alice" not in message
+    assert key not in message

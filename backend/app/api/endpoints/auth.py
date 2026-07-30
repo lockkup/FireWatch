@@ -75,18 +75,21 @@ def _validate_login_origin(request: Request, settings: Settings) -> None:
 
 
 def _enforce_login_rate_limit(request: Request, username: str, limiter: LoginRateLimiter) -> None:
-    """Checks and consumes the source-identifier bucket (only when
+    """Evaluates the source-identifier bucket (only when
     Request.client.host is actually available -- never a forwarding
     header, and never a shared "unknown source" bucket when it is
-    missing) and then the normalized-username bucket, each as one atomic
-    operation on the limiter. Raises a safe 429/503 and stops immediately
-    -- before AuthService is ever constructed, so a blocked or
-    capacity-exhausted request never performs Argon2 verification or
-    queries the user repository."""
+    missing) and the normalized-username bucket together as one atomic
+    dual-policy decision (Phase 6.1B3R repair: this endpoint previously
+    called check_and_consume_source() and check_and_consume_username()
+    as two separately locked operations, which could not represent one
+    atomic decision for a single login attempt -- see
+    LoginRateLimiter.check_and_consume_login()). Raises a safe 429/503
+    and stops immediately -- before AuthService is ever constructed, so
+    a blocked or capacity-exhausted request never performs Argon2
+    verification or queries the user repository."""
+    source_identifier = request.client.host if request.client is not None and request.client.host else None
     try:
-        if request.client is not None and request.client.host:
-            limiter.check_and_consume_source(request.client.host)
-        limiter.check_and_consume_username(username)
+        limiter.check_and_consume_login(source_identifier=source_identifier, username=username)
     except LoginRateLimitExceeded as exc:
         raise _rate_limited_error(exc.retry_after_seconds) from exc
     except LoginRateLimiterCapacityError as exc:

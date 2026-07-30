@@ -419,13 +419,14 @@ def test_rate_limited_request_never_queries_user_repository(fake_db, monkeypatch
 # =========================================================================
 
 
-def _install_tiny_capacity_limiter(monkeypatch, *, max_entries: int = 1) -> None:
+def _install_tiny_capacity_limiter(monkeypatch, *, max_entries: int = 1) -> "login_rate_limiter.LoginRateLimiter":
     """Settings itself enforces AUTH_LOGIN_RATE_LIMIT_MAX_ENTRIES >= 100,
     so a genuinely tiny capacity is exercised here by monkeypatching the
     endpoint's own get_login_rate_limiter() to return a hand-built
     LoginRateLimiter/LoginRateLimitPolicy pair that bypasses Settings'
     bounds entirely -- LoginRateLimitPolicy itself has no bounds of its
-    own (Settings' field validators own that contract)."""
+    own (Settings' field validators own that contract). Returns the
+    tiny limiter instance so a test can inspect its internal state."""
     tiny_policy = login_rate_limiter.LoginRateLimitPolicy(
         window_seconds=60,
         ip_max_attempts=1000,
@@ -435,6 +436,7 @@ def _install_tiny_capacity_limiter(monkeypatch, *, max_entries: int = 1) -> None
     )
     tiny_limiter = login_rate_limiter.LoginRateLimiter(tiny_policy)
     monkeypatch.setattr(auth_module, "get_login_rate_limiter", lambda settings: tiny_limiter)
+    return tiny_limiter
 
 
 def test_capacity_failure_returns_safe_503(fake_db, monkeypatch):
@@ -477,13 +479,13 @@ def test_cross_origin_rejection_occurs_before_rate_limiting(fake_db, monkeypatch
     client = TestClient(app)
 
     calls = []
-    original = login_rate_limiter.LoginRateLimiter.check_and_consume_username
+    original = login_rate_limiter.LoginRateLimiter.check_and_consume_login
 
-    def _spy(self, username):
-        calls.append(username)
-        return original(self, username)
+    def _spy(self, **kwargs):
+        calls.append(kwargs.get("username"))
+        return original(self, **kwargs)
 
-    monkeypatch.setattr(login_rate_limiter.LoginRateLimiter, "check_and_consume_username", _spy)
+    monkeypatch.setattr(login_rate_limiter.LoginRateLimiter, "check_and_consume_login", _spy)
 
     response = client.post(
         LOGIN_URL,
@@ -817,3 +819,226 @@ def test_no_environment_database_network_or_docker_access_occurs(fake_db):
     # settings contract explicitly.
     settings = _tight_settings()
     assert settings.DATABASE_URL == ""
+
+
+# =========================================================================
+# Phase 6.1B3R -- Atomic Dual-Bucket Login Rate Limit Repair (API tests)
+# =========================================================================
+
+
+def test_endpoint_calls_check_and_consume_login_exactly_once(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+
+    calls = []
+    original = login_rate_limiter.LoginRateLimiter.check_and_consume_login
+
+    def _spy(self, **kwargs):
+        calls.append(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(login_rate_limiter.LoginRateLimiter, "check_and_consume_login", _spy)
+
+    response = _login(client)
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+
+
+def test_endpoint_does_not_call_check_and_consume_source(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+
+    calls = []
+    monkeypatch.setattr(
+        login_rate_limiter.LoginRateLimiter, "check_and_consume_source", lambda self, *a, **k: calls.append(1)
+    )
+
+    response = _login(client)
+
+    assert response.status_code == 200
+    assert calls == []
+
+
+def test_endpoint_does_not_call_check_and_consume_username(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+
+    calls = []
+    monkeypatch.setattr(
+        login_rate_limiter.LoginRateLimiter, "check_and_consume_username", lambda self, *a, **k: calls.append(1)
+    )
+
+    response = _login(client)
+
+    assert response.status_code == 200
+    assert calls == []
+
+
+def test_source_and_username_supplied_to_combined_operation_correctly(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+
+    captured = {}
+    original = login_rate_limiter.LoginRateLimiter.check_and_consume_login
+
+    def _spy(self, **kwargs):
+        captured.update(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(login_rate_limiter.LoginRateLimiter, "check_and_consume_login", _spy)
+
+    _login(client, username="officer.somchai")
+
+    assert captured["username"] == "officer.somchai"
+    assert captured["source_identifier"] == "testclient"
+
+
+def test_missing_request_client_passes_source_identifier_none(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+
+    captured = {}
+    original = login_rate_limiter.LoginRateLimiter.check_and_consume_login
+
+    def _spy(self, **kwargs):
+        captured.update(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(login_rate_limiter.LoginRateLimiter, "check_and_consume_login", _spy)
+
+    original_enforce = auth_module._enforce_login_rate_limit
+
+    def _fake_enforce(request, username, limiter):
+        class _NoClientRequest:
+            client = None
+
+        return original_enforce(_NoClientRequest(), username, limiter)
+
+    monkeypatch.setattr(auth_module, "_enforce_login_rate_limit", _fake_enforce)
+
+    _login(client)
+
+    assert captured["source_identifier"] is None
+
+
+def test_active_source_block_does_not_consume_username_quota(fake_db, monkeypatch):
+    _tight_settings(AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS=1, AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS=1)
+    _seed_user(fake_db, username="user-a")
+    _seed_user(fake_db, username="user-b")
+    client = TestClient(app)
+
+    first = _login(client, username="user-a")
+    assert first.status_code == 200  # consumes source (1/1); username-a cleared on success
+
+    # Source is now exhausted -- a different username from the same
+    # source is rejected by the source bucket.
+    blocked = _login(client, username="user-b", password="wrong-password")
+    assert blocked.status_code == 429
+
+    # user-b's OWN username bucket must remain completely untouched --
+    # proven by successfully authenticating as user-b from a DIFFERENT
+    # source (its username quota, set to 1, is still fresh).
+    other_source_response = _login_with_fake_source(client, "203.0.113.200", monkeypatch, username="user-b")
+    assert other_source_response.status_code == 200
+
+
+def test_active_username_block_does_not_consume_source_quota(fake_db, monkeypatch):
+    _tight_settings(AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS=1, AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS=1)
+    _seed_user(fake_db, username="user-a")
+    _seed_user(fake_db, username="user-c")
+    client = TestClient(app)
+
+    # Block username "user-a" using one source.
+    first = _login_with_fake_source(
+        client, "203.0.113.10", monkeypatch, username="user-a", password="wrong-password"
+    )
+    assert first.status_code == 401
+    second = _login_with_fake_source(
+        client, "203.0.113.10", monkeypatch, username="user-a", password="wrong-password"
+    )
+    assert second.status_code == 429  # username-a now blocked
+
+    # A third attempt for the same blocked username from a brand-new
+    # source is also rejected (by the username block) -- and that new
+    # source's own bucket must remain untouched, proven by a different
+    # username immediately succeeding from that same "new" source.
+    third = _login_with_fake_source(
+        client, "203.0.113.20", monkeypatch, username="user-a", password="wrong-password"
+    )
+    assert third.status_code == 429
+
+    fourth = _login_with_fake_source(client, "203.0.113.20", monkeypatch, username="user-c")
+    assert fourth.status_code == 200
+
+
+def test_source_threshold_rejection_does_not_mutate_username_quota(fake_db, monkeypatch):
+    _tight_settings(AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS=1, AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS=1)
+    _seed_user(fake_db, username="user-a")
+    _seed_user(fake_db, username="user-b")
+    client = TestClient(app)
+
+    first = _login(client, username="user-a")
+    assert first.status_code == 200  # source now exhausted (1/1)
+
+    # user-b is brand new; the source crosses threshold on this second
+    # request, so user-b's companion bucket must never be created.
+    rejected = _login(client, username="user-b", password="wrong-password")
+    assert rejected.status_code == 429
+
+    # Proven by user-b succeeding from a different source afterward.
+    fresh_source_response = _login_with_fake_source(client, "203.0.113.201", monkeypatch, username="user-b")
+    assert fresh_source_response.status_code == 200
+
+
+def test_username_threshold_rejection_does_not_mutate_source_quota(fake_db, monkeypatch):
+    _tight_settings(AUTH_LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS=100, AUTH_LOGIN_RATE_LIMIT_USERNAME_MAX_ATTEMPTS=1)
+    _seed_user(fake_db, username="user-a")
+    _seed_user(fake_db, username="user-c")
+    client = TestClient(app)
+
+    first = _login_with_fake_source(
+        client, "203.0.113.30", monkeypatch, username="user-a", password="wrong-password"
+    )
+    assert first.status_code == 401  # username-a now exhausted (1/1)
+
+    # A second attempt for user-a from the SAME source crosses the
+    # username threshold; the source companion must not be consumed by
+    # this rejection either -- ip_max_attempts=100 makes this easy to
+    # confirm structurally, but we also prove the source bucket was not
+    # somehow separately blocked by trying a fresh username from it.
+    rejected = _login_with_fake_source(
+        client, "203.0.113.30", monkeypatch, username="user-a", password="wrong-password"
+    )
+    assert rejected.status_code == 429
+
+    other_username_response = _login_with_fake_source(client, "203.0.113.30", monkeypatch, username="user-c")
+    assert other_username_response.status_code == 200
+
+
+def test_capacity_failure_leaves_no_partial_source_bucket(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+    tiny_limiter = _install_tiny_capacity_limiter(monkeypatch, max_entries=1)
+
+    response = _login(client, password="wrong-password")
+
+    assert response.status_code == 503
+    assert len(tiny_limiter._buckets) == 0
+
+
+def test_capacity_failure_leaves_no_partial_username_bucket(fake_db, monkeypatch):
+    _tight_settings()
+    _seed_user(fake_db)
+    client = TestClient(app)
+    tiny_limiter = _install_tiny_capacity_limiter(monkeypatch, max_entries=1)
+
+    _login(client, password="wrong-password")
+
+    assert tiny_limiter.username_key("officer.somchai") not in tiny_limiter._buckets
