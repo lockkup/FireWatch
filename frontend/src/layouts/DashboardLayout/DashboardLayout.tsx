@@ -93,7 +93,7 @@ export function DashboardLayout() {
 
   return (
     <div className={styles.app}>
-      <AppSidebar isOpen={isSidebarOpen} activeNavId="overview" onNavSelect={() => undefined} pilotAreaTh={mockPilotArea.th} />
+      <AppSidebar isOpen={isSidebarOpen} pilotAreaTh={mockPilotArea.th} />
 
       <div className={styles.main}>
         <TopHeader

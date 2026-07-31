@@ -1,3 +1,4 @@
+import { act } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,13 +55,33 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.clearAllTimers();
   vi.useRealTimers();
 });
 
-async function flushMicrotasks(times = 5) {
-  for (let i = 0; i < times; i += 1) {
-    await Promise.resolve();
-  }
+/** Drains pending microtasks (mock promise resolutions, React state
+ * updates from those resolutions) deterministically -- rides the same
+ * fake-timer-aware advance mechanism as `advanceTimers` below (a 0ms
+ * advance still fully drains the microtask queue around it) instead of
+ * a fixed-count Promise.resolve() loop, and is wrapped in `act()` so
+ * the resulting React commit is guaranteed to have happened by the
+ * time this resolves. */
+async function flushMicrotasks() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
+}
+
+/** Advances the fake clock and, like `flushMicrotasks`, wraps the
+ * advance in `act()` so every state update it triggers (poll-cycle
+ * toasts, the auto-dismiss timeout) is committed before this resolves
+ * -- without this wrapper, those updates land outside of any `act()`
+ * call and are not guaranteed to be visible to a synchronous
+ * assertion immediately afterward. */
+async function advanceTimers(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
 }
 
 function MarkSeenTrigger({ alertId }: { alertId: number }) {
@@ -107,7 +128,7 @@ describe("ToastStack", () => {
 
     renderStack();
     await flushMicrotasks();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advanceTimers(30_000);
     await flushMicrotasks();
 
     expect(screen.getByText("แจ้งเตือนใหม่ #11")).toBeInTheDocument();
@@ -146,11 +167,11 @@ describe("ToastStack", () => {
 
     renderStack();
     await flushMicrotasks();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advanceTimers(30_000);
     await flushMicrotasks();
     expect(screen.getByText("แจ้งเตือนใหม่ #11")).toBeInTheDocument();
 
-    await vi.advanceTimersByTimeAsync(8_000);
+    await advanceTimers(8_000);
     await flushMicrotasks();
     expect(screen.queryByText("แจ้งเตือนใหม่ #11")).not.toBeInTheDocument();
   });
@@ -186,7 +207,7 @@ describe("ToastStack", () => {
 
     renderStack();
     await flushMicrotasks();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advanceTimers(30_000);
     await flushMicrotasks();
     expect(screen.getByText("แจ้งเตือนใหม่ #11")).toBeInTheDocument();
 
@@ -225,7 +246,7 @@ describe("ToastStack", () => {
 
     renderStack();
     await flushMicrotasks();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advanceTimers(30_000);
     await flushMicrotasks();
 
     expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
@@ -253,7 +274,11 @@ describe("ToastStack", () => {
         </AuthProvider>
       </MemoryRouter>,
     );
-    await flushMicrotasks();
+    // This test already switched to real timers above, so the fake-timer-
+    // driven flushMicrotasks() helper can't run here -- wait on RTL's own
+    // waitFor for the concrete effect (the first poll cycle's summary
+    // fetch) instead of a blind flush.
+    await waitFor(() => expect(mockedNotificationsApi.getFireAlertSummary).toHaveBeenCalled());
 
     fireEvent.click(screen.getByText("trigger"));
     await waitFor(() =>

@@ -143,12 +143,7 @@ export function OperationsMapPage() {
 
   return (
     <div className={styles.app}>
-      <AppSidebar
-        isOpen={isSidebarOpen}
-        activeNavId="map"
-        onNavSelect={() => undefined}
-        pilotAreaTh="อำเภอเฉลิมพระเกียรติ จังหวัดน่าน"
-      />
+      <AppSidebar isOpen={isSidebarOpen} pilotAreaTh="อำเภอเฉลิมพระเกียรติ จังหวัดน่าน" />
 
       <div className={styles.main}>
         <div className={styles.topBar}>

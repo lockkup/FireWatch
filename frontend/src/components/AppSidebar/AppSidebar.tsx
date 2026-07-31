@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { NavLink } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { canAccessMonitoring } from "../../pages/MonitoringAreas/monitoringPresentation";
 import { useAuth } from "../../auth/AuthContext";
@@ -20,21 +20,41 @@ interface NavItem {
   id: string;
   label: string;
   Icon: ComponentType<{ className?: string }>;
-  /** When present, this item is a real route link (react-router
-   * `NavLink`) whose active state comes from the current URL, instead
-   * of the `activeNavId`/`onNavSelect` local-state pair every other
-   * (not-yet-wired-to-a-route) item still uses. */
+  /** When present, this item is a real route link. Active state is
+   * derived from the current URL (via `matchActive`, or an exact match
+   * against `to` when `matchActive` is omitted) rather than any local
+   * component state. Items without `to` have no committed route yet and
+   * render as disabled. */
   to?: string;
+  matchActive?: (pathname: string) => boolean;
 }
 
 const MAIN_NAV_ITEMS: NavItem[] = [
-  { id: "overview", label: "ภาพรวม", Icon: IconGrid },
-  { id: "map", label: "แผนที่เฝ้าระวัง", Icon: IconLayers, to: "/map" },
+  { id: "overview", label: "ภาพรวม", Icon: IconGrid, to: "/" },
+  {
+    id: "map",
+    label: "แผนที่เฝ้าระวัง",
+    Icon: IconLayers,
+    to: "/map",
+    matchActive: (pathname) => pathname === "/map" || pathname.startsWith("/map/"),
+  },
   { id: "events", label: "เหตุการณ์ไฟ", Icon: IconDocument },
-  { id: "zones", label: "จัดการเขตพื้นที่", Icon: IconZone, to: "/monitoring-areas" },
+  {
+    id: "zones",
+    label: "จัดการเขตพื้นที่",
+    Icon: IconZone,
+    to: "/monitoring-areas",
+    matchActive: (pathname) => pathname.startsWith("/monitoring-areas") || pathname.startsWith("/monitoring-zones"),
+  },
   { id: "history", label: "ประวัติจุดความร้อน", Icon: IconClock },
   { id: "alerts", label: "การแจ้งเตือน", Icon: IconBell },
-  { id: "alert-center", label: "ศูนย์แจ้งเตือนไฟป่า", Icon: IconWarningTriangle, to: "/alerts" },
+  {
+    id: "alert-center",
+    label: "ศูนย์แจ้งเตือนไฟป่า",
+    Icon: IconWarningTriangle,
+    to: "/alerts",
+    matchActive: (pathname) => pathname === "/alerts" || pathname.startsWith("/alerts/"),
+  },
 ];
 
 const SETTINGS_NAV_ITEM: NavItem = {
@@ -45,48 +65,37 @@ const SETTINGS_NAV_ITEM: NavItem = {
 
 interface AppSidebarProps {
   isOpen: boolean;
-  activeNavId: string;
-  onNavSelect: (id: string) => void;
   pilotAreaTh: string;
 }
 
-function NavButton({
-  item,
-  isActive,
-  onSelect,
-}: {
-  item: NavItem;
-  isActive: boolean;
-  onSelect: (id: string) => void;
-}) {
+function NavButton({ item, pathname }: { item: NavItem; pathname: string }) {
   const Icon = item.Icon;
 
   if (item.to) {
+    const isActive = item.matchActive ? item.matchActive(pathname) : pathname === item.to;
     return (
-      <NavLink
+      <Link
         to={item.to}
-        className={({ isActive: routeIsActive }) => `${styles.navItem} ${routeIsActive ? styles.active : ""}`}
+        className={`${styles.navItem} ${isActive ? styles.active : ""}`}
+        aria-current={isActive ? "page" : undefined}
       >
         <Icon className={styles.navIcon} />
         {item.label}
-      </NavLink>
+      </Link>
     );
   }
 
   return (
-    <button
-      type="button"
-      className={`${styles.navItem} ${isActive ? styles.active : ""}`}
-      onClick={() => onSelect(item.id)}
-    >
+    <button type="button" className={`${styles.navItem} ${styles.navItemDisabled}`} disabled>
       <Icon className={styles.navIcon} />
       {item.label}
     </button>
   );
 }
 
-export function AppSidebar({ isOpen, activeNavId, onNavSelect, pilotAreaTh }: AppSidebarProps) {
+export function AppSidebar({ isOpen, pilotAreaTh }: AppSidebarProps) {
   const { user } = useAuth();
+  const { pathname } = useLocation();
   // The "จัดการเขตพื้นที่" nav item links to the real Phase 4D monitoring
   // pages, which the committed backend denies to field_officer/viewer at
   // the API level (see monitoringPresentation.ts) -- hidden here for
@@ -110,17 +119,13 @@ export function AppSidebar({ isOpen, activeNavId, onNavSelect, pilotAreaTh }: Ap
       <div className={styles.navLabel}>เมนูหลัก</div>
       <nav className={styles.nav}>
         {visibleNavItems.map((item) => (
-          <NavButton key={item.id} item={item} isActive={activeNavId === item.id} onSelect={onNavSelect} />
+          <NavButton key={item.id} item={item} pathname={pathname} />
         ))}
       </nav>
 
       <div className={styles.navLabelSpaced}>ตั้งค่า</div>
       <nav className={styles.nav}>
-        <NavButton
-          item={SETTINGS_NAV_ITEM}
-          isActive={activeNavId === SETTINGS_NAV_ITEM.id}
-          onSelect={onNavSelect}
-        />
+        <NavButton item={SETTINGS_NAV_ITEM} pathname={pathname} />
       </nav>
 
       <div className={styles.footer}>

@@ -89,6 +89,13 @@
   background: rgba(255, 255, 255, 0.13);
 }
 
+.navItemDisabled,
+.navItemDisabled:hover {
+  color: rgba(255, 255, 255, 0.35);
+  background: transparent;
+  cursor: not-allowed;
+}
+
 .navIcon {
   width: 20px;
   height: 20px;

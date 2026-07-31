@@ -88,6 +88,38 @@ describe("App routing", () => {
 
     await waitFor(() => expect(screen.getAllByText("ศูนย์แจ้งเตือนไฟป่า").length).toBeGreaterThan(0));
   });
+
+  it("still redirects an unknown route to / (App.tsx's existing catch-all fallback) for an authenticated user", async () => {
+    mockedAuthApi.fetchCurrentUser.mockResolvedValue({
+      user_id: 1,
+      username: "somchai",
+      email: null,
+      role: "viewer",
+    });
+    mockedDashboardApi.getOperationalDashboard.mockResolvedValue({
+      generated_at_utc: "2026-07-27T01:00:00",
+      alert_summary: {
+        unseen_count: 0,
+        active_count: 0,
+        open_count: 0,
+        critical_open_count: 0,
+        latest_alert_id: null,
+        last_changed_at: null,
+        last_seen_alert_id: null,
+      },
+      active_alerts_by_severity: { low: 0, watch: 0, medium: 0, high: 0, critical: 0 },
+      alerts_by_status: { open: 0, acknowledged: 0, resolved: 0 },
+      recent_alerts: [],
+      provider_sync_statuses: [],
+      risk_evaluation_worker_status: null,
+      alert_generation_worker_status: null,
+    });
+    renderApp("/this-route-does-not-exist");
+
+    await waitFor(() => expect(screen.getByText("อัปเดตล่าสุด:", { exact: false })).toBeInTheDocument());
+    const link = screen.getByText("ภาพรวม").closest("a");
+    expect(link).toHaveAttribute("aria-current", "page");
+  });
 });
 
 describe("App routing -- Phase 4D monitoring pages", () => {
