@@ -14,7 +14,9 @@ import { OperationsMapView } from "./OperationsMapView";
 // established convention.
 vi.mock("react-leaflet", () => ({
   MapContainer: ({ children }: { children?: React.ReactNode }) => <div data-testid="map-container">{children}</div>,
-  TileLayer: () => <div data-testid="tile-layer" />,
+  TileLayer: ({ url, attribution }: { url: string; attribution: string }) => (
+    <div data-testid="tile-layer" data-url={url} data-attribution={attribution} />
+  ),
   GeoJSON: ({ data }: { data: { __throw?: boolean } }) => {
     if (data?.__throw) {
       throw new Error("simulated malformed geometry render failure");
@@ -95,6 +97,18 @@ function event(overrides: Partial<OperationalMapEvent> = {}): OperationalMapEven
     ...overrides,
   };
 }
+
+describe("OperationsMapView -- base map contract", () => {
+  it("renders exactly one TileLayer with the committed OpenStreetMap tile URL and attribution", () => {
+    render(
+      <OperationsMapView areas={[]} zones={[]} events={[]} selectedEventId={null} onSelectEvent={() => undefined} />,
+    );
+    const tileLayers = screen.getAllByTestId("tile-layer");
+    expect(tileLayers).toHaveLength(1);
+    expect(tileLayers[0]).toHaveAttribute("data-url", "https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    expect(tileLayers[0]).toHaveAttribute("data-attribution", "© OpenStreetMap contributors");
+  });
+});
 
 describe("OperationsMapView -- area boundary rendering", () => {
   it("renders an area's boundary_geojson unmodified", () => {

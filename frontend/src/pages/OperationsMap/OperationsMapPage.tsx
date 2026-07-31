@@ -207,13 +207,15 @@ export function OperationsMapPage() {
 
               <div className={styles.layout}>
                 <div className={styles.mapColumn}>
-                  <OperationsMapView
-                    areas={data.monitoring_areas}
-                    zones={data.monitoring_zones}
-                    events={events}
-                    selectedEventId={selectedEventId}
-                    onSelectEvent={setSelectedEventId}
-                  />
+                  <div className={styles.mapFrame} data-testid="map-frame">
+                    <OperationsMapView
+                      areas={data.monitoring_areas}
+                      zones={data.monitoring_zones}
+                      events={events}
+                      selectedEventId={selectedEventId}
+                      onSelectEvent={setSelectedEventId}
+                    />
+                  </div>
                   <Legend />
                 </div>
 

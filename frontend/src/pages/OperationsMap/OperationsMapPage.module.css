@@ -177,7 +177,7 @@
   min-width: 0;
 }
 
-.mapColumn > :global(.mapWrap) {
+.mapFrame {
   height: 520px;
 }
 
@@ -360,7 +360,7 @@
     grid-template-columns: 1fr;
   }
 
-  .mapColumn > :global(.mapWrap) {
+  .mapFrame {
     height: 380px;
   }
 }

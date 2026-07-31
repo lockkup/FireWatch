@@ -341,6 +341,15 @@ describe("OperationsMapPage -- truncation / configuration errors", () => {
   });
 });
 
+describe("OperationsMapPage -- map frame", () => {
+  it("renders the map inside the page-owned map frame that carries the height contract", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("map-container")).toBeInTheDocument());
+    const frame = screen.getByTestId("map-frame");
+    expect(frame).toContainElement(screen.getByTestId("map-container"));
+  });
+});
+
 describe("OperationsMapPage -- legend", () => {
   it("shows every stored risk level with a text label (not color alone)", async () => {
     renderPage();
