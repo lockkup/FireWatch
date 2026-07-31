@@ -8,6 +8,7 @@ from app.schemas.auth import CurrentUserResponse, LoginRequest, LoginResponse
 from app.schemas.hotspot_ingestion_run import HotspotIngestionRunResponse
 from app.schemas.monitoring_area import (
     MonitoringAreaBase,
+    MonitoringAreaBoundaryUpdate,
     MonitoringAreaCreate,
     MonitoringAreaResponse,
     MonitoringAreaUpdate,
@@ -28,6 +29,7 @@ __all__ = [
     "LoginRequest",
     "LoginResponse",
     "MonitoringAreaBase",
+    "MonitoringAreaBoundaryUpdate",
     "MonitoringAreaCreate",
     "MonitoringAreaUpdate",
     "MonitoringAreaResponse",

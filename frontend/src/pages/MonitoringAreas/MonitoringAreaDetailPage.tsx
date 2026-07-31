@@ -232,14 +232,14 @@ export function MonitoringAreaDetailPage() {
 
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>ขอบเขตพื้นที่ (Boundary)</h2>
-        <p className={styles.boundaryNote}>
-          ขอบเขตพื้นที่เป็นข้อมูลที่นำเข้าและดูแลโดยกระบวนการของระบบส่วนกลางเท่านั้น แสดงผลแบบอ่านอย่างเดียวในหน้านี้
-        </p>
         {area.boundary_geojson === null ? (
           <p className={styles.muted}>ยังไม่มีข้อมูลขอบเขตสำหรับพื้นที่นี้</p>
         ) : (
           <p className={styles.muted}>มีข้อมูลขอบเขตสำหรับพื้นที่นี้แล้ว</p>
         )}
+        <Link to={`/monitoring-areas/${area.monitoring_area_id}/boundary/edit`} className={styles.secondaryButton}>
+          {area.boundary_geojson === null ? "วาดขอบเขตพื้นที่" : "แก้ไขขอบเขตพื้นที่"}
+        </Link>
       </section>
 
       <div className={styles.actions}>

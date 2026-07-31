@@ -10,6 +10,7 @@ import { AlertDetailPage } from "./pages/Alerts/AlertDetailPage";
 import { AlertListPage } from "./pages/Alerts/AlertListPage";
 import { Dashboard } from "./pages/Dashboard/Dashboard";
 import { Login } from "./pages/Login/Login";
+import { MonitoringAreaBoundaryEditPage } from "./pages/MonitoringAreas/MonitoringAreaBoundaryEditPage";
 import { MonitoringAreaDetailPage } from "./pages/MonitoringAreas/MonitoringAreaDetailPage";
 import { MonitoringAreaFormPage } from "./pages/MonitoringAreas/MonitoringAreaFormPage";
 import { MonitoringAreaListPage } from "./pages/MonitoringAreas/MonitoringAreaListPage";
@@ -38,6 +39,7 @@ export function App() {
               <Route path="/monitoring-areas/new" element={<MonitoringAreaFormPage mode="create" />} />
               <Route path="/monitoring-areas/:areaId" element={<MonitoringAreaDetailPage />} />
               <Route path="/monitoring-areas/:areaId/edit" element={<MonitoringAreaFormPage mode="edit" />} />
+              <Route path="/monitoring-areas/:areaId/boundary/edit" element={<MonitoringAreaBoundaryEditPage />} />
               <Route path="/monitoring-areas/:areaId/zones/new" element={<MonitoringZoneFormPage mode="create" />} />
               <Route path="/monitoring-zones/:zoneId" element={<MonitoringZoneDetailPage />} />
               <Route path="/monitoring-zones/:zoneId/edit" element={<MonitoringZoneFormPage mode="edit" />} />

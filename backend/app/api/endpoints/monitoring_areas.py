@@ -5,9 +5,15 @@ from app.api.deps import extract_audit_context, require_csrf, require_role
 from app.core.database import get_db
 from app.models.user import AppUser
 from app.schemas.monitoring_area import (
+    MonitoringAreaBoundaryUpdate,
     MonitoringAreaCreate,
     MonitoringAreaResponse,
     MonitoringAreaUpdate,
+)
+from app.services.geometry_service import BoundaryCrsError, BoundaryGeoJsonError, BoundaryGeometryError
+from app.services.monitoring_area_boundary_service import (
+    MonitoringAreaBoundaryService,
+    StaleBoundaryVersionError,
 )
 from app.services.monitoring_area_service import (
     MonitoringAreaDuplicateError,
@@ -39,6 +45,20 @@ def _persistence_error() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="Monitoring area service is temporarily unavailable.",
+    )
+
+
+def _stale_boundary_version_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="The monitoring area boundary was changed by someone else. Reload and try again.",
+    )
+
+
+def _invalid_boundary_geometry_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="The submitted boundary geometry is invalid.",
     )
 
 
@@ -114,6 +134,41 @@ def update_monitoring_area(
     except MonitoringAreaPersistenceError as exc:
         raise _persistence_error() from exc
     return MonitoringAreaResponse.model_validate(monitoring_area)
+
+
+@router.put("/{monitoring_area_id}/boundary", response_model=MonitoringAreaResponse)
+def update_monitoring_area_boundary(
+    monitoring_area_id: int,
+    payload: MonitoringAreaBoundaryUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: AppUser = Depends(require_role(*_ALLOWED_ROLES)),
+    _csrf_user: AppUser = Depends(require_csrf),
+) -> MonitoringAreaResponse:
+    """Dedicated Area-boundary mutation endpoint (Phase 6.1E-R3). Kept
+    entirely separate from PUT /{monitoring_area_id} above: general
+    metadata updates still cannot touch boundary fields at all (see
+    MonitoringAreaUpdate), and this endpoint only ever writes the
+    server-controlled "interactive_editor" boundary_source -- never one
+    supplied by the caller."""
+    service = MonitoringAreaBoundaryService(db)
+    try:
+        result = service.update_boundary(
+            monitoring_area_id,
+            geojson=payload.geojson,
+            expected_boundary_version=payload.expected_boundary_version,
+            actor=user,
+            audit_context=extract_audit_context(request),
+        )
+    except MonitoringAreaNotFoundError as exc:
+        raise _not_found_error() from exc
+    except StaleBoundaryVersionError as exc:
+        raise _stale_boundary_version_error() from exc
+    except (BoundaryCrsError, BoundaryGeoJsonError, BoundaryGeometryError) as exc:
+        raise _invalid_boundary_geometry_error() from exc
+    except MonitoringAreaPersistenceError as exc:
+        raise _persistence_error() from exc
+    return MonitoringAreaResponse.model_validate(result.monitoring_area)
 
 
 @router.delete("/{monitoring_area_id}", status_code=status.HTTP_204_NO_CONTENT)

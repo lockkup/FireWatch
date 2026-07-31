@@ -18,6 +18,16 @@ vi.mock("../../api/monitoringZones");
 vi.mock("../../components/MonitoringGeometryPreview/MonitoringGeometryPreview", () => ({
   MonitoringGeometryPreview: () => <div data-testid="geometry-preview-stub" />,
 }));
+// Real Leaflet/Leaflet.draw need real browser pixel geometry (a sized
+// map container, mouse->latlng projection) that jsdom does not
+// provide -- MonitoringGeometryEditor has its own dedicated test file
+// covering its real drawing/editing behavior; every test in this file
+// interacts with the existing raw GeoJSON/number fallback fields
+// instead, which read/write the exact same form state the editor
+// would.
+vi.mock("../../components/MonitoringGeometryEditor/MonitoringGeometryEditor", () => ({
+  MonitoringGeometryEditor: () => <div data-testid="geometry-editor-stub" />,
+}));
 
 // See MonitoringAreas/MonitoringAreaListPage.test.tsx for why this is raised here.
 configure({ asyncUtilTimeout: 800 });

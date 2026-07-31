@@ -69,6 +69,34 @@ class MonitoringAreaResponse(MonitoringAreaBase):
     monitoring_area_id: int
     # Read-only here -- part of the pre-existing response contract, but
     # never accepted by Create/Update (Phase 2.6 boundary-import scope).
+    # boundary_source/boundary_version added in Phase 6.1E-R3 so the web
+    # boundary editor can display current status and send
+    # expected_boundary_version back on its next save -- still never
+    # accepted by Create/Update, only by the dedicated
+    # MonitoringAreaBoundaryUpdate schema below.
     boundary_geojson: dict[str, Any] | None = None
+    boundary_source: str | None = None
+    boundary_version: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class MonitoringAreaBoundaryUpdate(BaseModel):
+    """Dedicated request schema for PUT /monitoring-areas/{id}/boundary
+    (Phase 6.1E-R3 -- interactive web boundary editing). Deliberately
+    separate from MonitoringAreaCreate/MonitoringAreaUpdate, which
+    still reject boundary fields entirely (see MonitoringAreaBase).
+
+    boundary_source is never accepted here either -- the endpoint always
+    stores the fixed "interactive_editor" source
+    (monitoring_area_boundary_service.BOUNDARY_SOURCE_INTERACTIVE_EDITOR).
+    geojson is validated exclusively by the existing authoritative
+    validate_and_canonicalize_boundary() (Polygon/MultiPolygon only,
+    never repaired) -- this schema only checks that a JSON object was
+    supplied at all.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    geojson: dict[str, Any]
+    expected_boundary_version: str | None = None

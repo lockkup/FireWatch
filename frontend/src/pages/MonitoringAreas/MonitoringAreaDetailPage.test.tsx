@@ -34,6 +34,8 @@ function area(overrides: Partial<MonitoringArea> = {}): MonitoringArea {
     buffer_meter: 75,
     is_active: true,
     boundary_geojson: null,
+    boundary_source: null,
+    boundary_version: null,
     created_at: "2026-07-27T01:00:00",
     updated_at: "2026-07-27T01:00:00",
     ...overrides,

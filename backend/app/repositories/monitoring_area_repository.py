@@ -55,6 +55,26 @@ class MonitoringAreaRepository:
             select(MonitoringArea).where(MonitoringArea.monitoring_area_id == monitoring_area_id)
         )
 
+    def get_by_id_for_update(self, monitoring_area_id: int) -> MonitoringArea | None:
+        """Row-locked read (SELECT ... FOR UPDATE) for the web boundary
+        editor's mutation (MonitoringAreaBoundaryService.update_boundary(),
+        Phase 6.1E-R3) -- a concurrent transaction attempting this same
+        locked read blocks until this transaction commits or rolls back,
+        then observes the now-committed boundary_version, instead of two
+        concurrent editors both reading a stale version and both
+        successfully overwriting each other (a lost update). Exact same
+        PK predicate as get_by_id() above, which remains unlocked and is
+        still used for every read-only GET. Never commits or rolls back
+        -- lock release is entirely up to the caller's own normal end-
+        of-transaction handling, exactly like every other repository
+        call in this class (mirrors
+        BurnPermissionRepository.get_by_id_for_update())."""
+        return self._db.scalar(
+            select(MonitoringArea)
+            .where(MonitoringArea.monitoring_area_id == monitoring_area_id)
+            .with_for_update()
+        )
+
     def find_by_area_code(self, area_code: str) -> MonitoringArea | None:
         return self._db.scalar(select(MonitoringArea).where(MonitoringArea.area_code == area_code))
 

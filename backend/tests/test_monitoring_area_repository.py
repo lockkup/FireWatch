@@ -259,6 +259,35 @@ def test_list_active_with_boundary_never_commits_or_rolls_back():
     assert session_store.rollback_count == 0
 
 
+# ---- get_by_id_for_update() (Phase 6.1E-R3 -- web boundary editor) --------
+
+
+def test_get_by_id_for_update_returns_none_when_absent():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+
+    assert repository.get_by_id_for_update(999) is None
+
+
+def test_get_by_id_for_update_returns_existing_row():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    stored = repository.add(_build_monitoring_area())
+
+    assert repository.get_by_id_for_update(stored.monitoring_area_id) is stored
+
+
+def test_get_by_id_for_update_never_commits_or_rolls_back():
+    session_store = FakeSession()
+    repository = MonitoringAreaRepository(session_store)
+    stored = repository.add(_build_monitoring_area())
+
+    repository.get_by_id_for_update(stored.monitoring_area_id)
+
+    assert session_store.commit_count == 0
+    assert session_store.rollback_count == 0
+
+
 def test_repository_uses_select_not_legacy_query():
     source = Path(__file__).resolve().parent.parent.joinpath(
         "app", "repositories", "monitoring_area_repository.py"
@@ -270,3 +299,4 @@ def test_repository_uses_select_not_legacy_query():
     assert "commit()" not in source
     assert "rollback()" not in source
     assert "delete(" not in source.lower()
+    assert "with_for_update()" in source

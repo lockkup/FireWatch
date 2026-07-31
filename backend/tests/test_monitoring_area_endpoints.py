@@ -631,6 +631,289 @@ def test_get_does_not_require_csrf(client, fake_db):
     assert response.status_code == 200
 
 
+# ---- boundary editor (Phase 6.1E-R3) -----------------------------------------
+#
+# PUT /api/monitoring-areas/{id}/boundary -- dedicated Area-boundary
+# mutation endpoint. Deliberately separate from PUT /{id} above (which
+# still 422s on any boundary_* field -- see
+# test_update_rejects_boundary_geojson_with_422).
+
+# Synthetic, fictional boundary fixtures only -- not a real
+# administrative boundary.
+_SQUARE_POLYGON = {
+    "type": "Polygon",
+    "coordinates": [
+        [[100.0, 19.0], [100.2, 19.0], [100.2, 19.2], [100.0, 19.2], [100.0, 19.0]]
+    ],
+}
+_SQUARE_MULTIPOLYGON = {"type": "MultiPolygon", "coordinates": [_SQUARE_POLYGON["coordinates"]]}
+_SELF_INTERSECTING_POLYGON = {
+    "type": "Polygon",
+    "coordinates": [
+        [[100.0, 19.0], [100.2, 19.2], [100.2, 19.0], [100.0, 19.2], [100.0, 19.0]]
+    ],
+}
+_A_POINT = {"type": "Point", "coordinates": [100.1, 19.1]}
+
+
+def test_boundary_update_requires_authentication(client, fake_db):
+    seeded = _seed_monitoring_area(fake_db)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+    )
+
+    assert response.status_code == 401
+
+
+def test_boundary_update_field_officer_is_denied(client, fake_db):
+    _seed_user(fake_db, role="field_officer")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 403
+
+
+def test_boundary_update_viewer_is_denied(client, fake_db):
+    _seed_user(fake_db, role="viewer")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 403
+
+
+def test_boundary_update_admin_is_allowed(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 200
+
+
+def test_boundary_update_operator_is_allowed(client, fake_db):
+    _seed_user(fake_db, role="operator")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 200
+
+
+def test_boundary_update_requires_csrf_header(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+    )
+
+    assert response.status_code == 403
+
+
+def test_boundary_update_accepts_polygon(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["boundary_geojson"]["type"] == "Polygon"
+
+
+def test_boundary_update_accepts_multipolygon(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_MULTIPOLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["boundary_geojson"]["type"] == "MultiPolygon"
+
+
+def test_boundary_update_rejects_self_intersecting_geometry_with_422(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SELF_INTERSECTING_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+
+
+def test_boundary_update_rejects_wrong_geometry_type_with_422(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _A_POINT, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+
+
+def test_boundary_update_rejects_extra_fields_with_422(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={
+            "geojson": _SQUARE_POLYGON,
+            "expected_boundary_version": None,
+            "boundary_source": "operator-supplied",
+        },
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+
+
+def test_boundary_update_missing_monitoring_area_returns_404(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    _login(client)
+
+    response = client.put(
+        "/api/monitoring-areas/999/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 404
+
+
+def test_boundary_update_stale_expected_version_returns_409(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(
+        fake_db, boundary_geojson=_SQUARE_POLYGON, boundary_source="import_v1", boundary_version="a" * 64
+    )
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": "b" * 64},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 409
+
+
+def test_boundary_update_server_controls_boundary_source(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.json()["boundary_source"] == "interactive_editor"
+
+
+def test_boundary_update_returns_computed_boundary_version(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert len(response.json()["boundary_version"]) == 64
+
+
+def test_boundary_update_writes_exactly_one_audit_row(client, fake_db):
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+    audit_count_before = len(fake_db._audit_logs)
+
+    client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}/boundary",
+        json={"geojson": _SQUARE_POLYGON, "expected_boundary_version": None},
+        headers=_csrf_headers(client),
+    )
+
+    assert len(fake_db._audit_logs) == audit_count_before + 1
+    edited_audit = next(
+        log for log in fake_db._audit_logs.values() if log.action == "monitoring_area.boundary.edited"
+    )
+    assert edited_audit.result == "success"
+    assert edited_audit.actor_user_id is not None
+
+
+def test_boundary_update_route_registered_exactly_once(client, fake_db):
+    matching_routes = [
+        route
+        for route in app.routes
+        if getattr(route, "path", None) == "/api/monitoring-areas/{monitoring_area_id}/boundary"
+    ]
+    assert len(matching_routes) == 1
+
+
+def test_general_update_still_rejects_boundary_fields_after_boundary_endpoint_exists(client, fake_db):
+    """Regression guard: adding the dedicated boundary endpoint must not
+    loosen PUT /{id}'s existing schema-level rejection of boundary_*."""
+    _seed_user(fake_db, role="admin")
+    seeded = _seed_monitoring_area(fake_db)
+    _login(client)
+
+    response = client.put(
+        f"/api/monitoring-areas/{seeded.monitoring_area_id}",
+        json={"boundary_source": "operator-supplied"},
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+
+
 # ---- regression: existing behavior unaffected --------------------------------
 
 

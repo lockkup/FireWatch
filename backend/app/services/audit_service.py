@@ -45,6 +45,13 @@ AUDIT_ACTION_MONITORING_AREA_DEACTIVATED = "monitoring_area.deactivated"
 # cannot write boundary fields -- see app/schemas/monitoring_area.py).
 AUDIT_ACTION_MONITORING_AREA_BOUNDARY_IMPORTED = "monitoring_area.boundary.imported"
 
+# Phase 6.1E-R3 -- Interactive Monitoring Boundary Drawing and
+# Persistence. Distinct from the CLI-only import action above: this one
+# is recorded by MonitoringAreaBoundaryService for an authenticated web
+# request through PUT /api/monitoring-areas/{id}/boundary, always with
+# a real actor_user_id (never None).
+AUDIT_ACTION_MONITORING_AREA_BOUNDARY_EDITED = "monitoring_area.boundary.edited"
+
 # Phase 2.7B -- Monitoring Zone Management API. Only mutations are
 # audited; successful GET reads are never audited (see
 # app/api/endpoints/monitoring_zones.py), matching the Phase 2.5

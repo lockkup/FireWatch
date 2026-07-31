@@ -13,6 +13,8 @@ import {
   type MonitoringZoneUpdatePayload,
 } from "../../api/monitoringZones";
 import { useAuth } from "../../auth/AuthContext";
+import { EMPTY_GEOMETRY_EDITOR_VALUE, type GeometryEditorValue } from "../../components/MonitoringGeometryEditor/geometryEditorValue";
+import { MonitoringGeometryEditor } from "../../components/MonitoringGeometryEditor/MonitoringGeometryEditor";
 import { MonitoringGeometryPreview, type PreviewGeometry } from "../../components/MonitoringGeometryPreview/MonitoringGeometryPreview";
 import { canAccessMonitoring, GEOMETRY_TYPE_OPTIONS } from "../MonitoringAreas/monitoringPresentation";
 import styles from "./MonitoringZoneFormPage.module.css";
@@ -222,6 +224,75 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
     }
     return { kind: form.geometryType, geojson: parsed.value };
   }, [form.geometryType, form.geojsonText, form.centerLatitude, form.centerLongitude, form.radiusMeter]);
+
+  // The map editor and the raw-GeoJSON/number fallback fields below
+  // both read from and write to this same `form` state -- there is no
+  // second, independent copy of the draft geometry anywhere, so the
+  // two views of it can never silently disagree (Phase 6.1E-R3
+  // requirement M.16).
+  const editorValue: GeometryEditorValue = useMemo(() => {
+    if (form.geometryType === "circle") {
+      const lat = Number(form.centerLatitude);
+      const lng = Number(form.centerLongitude);
+      const radius = Number(form.radiusMeter);
+      return {
+        geojson: null,
+        centerLatitude: form.centerLatitude !== "" && Number.isFinite(lat) ? lat : null,
+        centerLongitude: form.centerLongitude !== "" && Number.isFinite(lng) ? lng : null,
+        radiusMeter: form.radiusMeter !== "" && Number.isFinite(radius) ? radius : null,
+      };
+    }
+    const parsed = tryParseGeojson(form.geojsonText);
+    return {
+      ...EMPTY_GEOMETRY_EDITOR_VALUE,
+      geojson: parsed.ok ? (parsed.value as unknown as GeometryEditorValue["geojson"]) : null,
+    };
+  }, [form.geometryType, form.geojsonText, form.centerLatitude, form.centerLongitude, form.radiusMeter]);
+
+  function handleEditorChange(next: GeometryEditorValue) {
+    if (form.geometryType === "circle") {
+      setForm((current) => ({
+        ...current,
+        centerLatitude: next.centerLatitude !== null ? String(next.centerLatitude) : "",
+        centerLongitude: next.centerLongitude !== null ? String(next.centerLongitude) : "",
+        radiusMeter: next.radiusMeter !== null ? String(next.radiusMeter) : "",
+      }));
+      return;
+    }
+    setForm((current) => ({
+      ...current,
+      geojsonText: next.geojson !== null ? JSON.stringify(next.geojson, null, 2) : "",
+    }));
+  }
+
+  function currentTypeHasUnsavedGeometry(): boolean {
+    if (form.geometryType === "circle") {
+      return form.centerLatitude.trim() !== "" || form.centerLongitude.trim() !== "" || form.radiusMeter.trim() !== "";
+    }
+    return form.geojsonText.trim() !== "";
+  }
+
+  function handleGeometryTypeChange(nextType: MonitoringZoneGeometryType) {
+    if (nextType === form.geometryType) {
+      return;
+    }
+    if (currentTypeHasUnsavedGeometry()) {
+      const confirmed = window.confirm(
+        "การเปลี่ยนรูปแบบเขตพื้นที่จะล้างรูปทรงที่วาดไว้สำหรับรูปแบบเดิม ต้องการดำเนินการต่อหรือไม่?",
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+    setForm((current) => ({
+      ...current,
+      geometryType: nextType,
+      geojsonText: "",
+      centerLatitude: "",
+      centerLongitude: "",
+      radiusMeter: "",
+    }));
+  }
 
   function validate(): string | null {
     if (form.areaTypeId.trim() === "") {
@@ -512,9 +583,7 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
             <select
               id="zone-geometry-type"
               value={form.geometryType}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, geometryType: event.target.value as MonitoringZoneGeometryType }))
-              }
+              onChange={(event) => handleGeometryTypeChange(event.target.value as MonitoringZoneGeometryType)}
             >
               {GEOMETRY_TYPE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -522,6 +591,15 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className={styles.field}>
+            <label>วาดรูปทรงบนแผนที่</label>
+            <MonitoringGeometryEditor
+              mode={form.geometryType === "polygon" ? "zone_polygon" : form.geometryType === "circle" ? "zone_circle" : "zone_line"}
+              value={editorValue}
+              onChange={handleEditorChange}
+            />
           </div>
 
           {(form.geometryType === "polygon" || form.geometryType === "line") && (
