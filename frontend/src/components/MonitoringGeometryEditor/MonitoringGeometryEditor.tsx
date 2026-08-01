@@ -83,10 +83,24 @@ function DrawLayer({
   // Mount once: creates the one FeatureGroup this editor ever manages,
   // and the one Leaflet.draw toolbar scoped to exactly the shape this
   // mode allows (see drawShapeOptionsForMode). Cleaned up on unmount.
+  //
+  // lastEmittedRef is reset here, not just declared once via useRef's
+  // initializer -- it records what has been synced into *this specific*
+  // FeatureGroup instance, so it must not outlive that instance. Without
+  // this reset, React StrictMode's development-only double-invoke of
+  // effects (mount -> cleanup -> remount) leaves a stale "already
+  // synced" value behind: the first (discarded) mount hydrates its
+  // FeatureGroup and records the value in lastEmittedRef, that
+  // FeatureGroup is then torn down by cleanup, and the second (surviving)
+  // mount's controlled-sync effect sees the value already marked as
+  // synced and skips hydrating the *new* FeatureGroup -- leaving a
+  // persisted boundary/zone invisible on reload even though the data
+  // loaded correctly (Phase 6.1E-R3F).
   useEffect(() => {
     const featureGroup = new L.FeatureGroup();
     featureGroup.addTo(map);
     featureGroupRef.current = featureGroup;
+    lastEmittedRef.current = EMPTY_GEOMETRY_EDITOR_VALUE;
 
     const drawControl = new L.Control.Draw({
       draw: drawShapeOptionsForMode(mode),

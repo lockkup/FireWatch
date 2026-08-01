@@ -1,4 +1,5 @@
 import type { GeoJsonObject } from "geojson";
+import { StrictMode } from "react";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,6 +30,8 @@ let fakeMap: {
   fitBounds: () => void;
 };
 let lastFeatureGroup: { layers: unknown[]; getLayers: () => unknown[]; clearLayers: () => void } | null;
+let featureGroupsCreated: number;
+let lastDrawControlOptions: { edit?: { featureGroup?: unknown } } | null;
 
 function makeFeatureGroup() {
   const fg = {
@@ -44,7 +47,12 @@ function makeFeatureGroup() {
     getBounds: () => ({ isValid: () => fg.layers.length > 0 }),
   };
   lastFeatureGroup = fg;
+  featureGroupsCreated += 1;
   return fg;
+}
+
+function recordDrawControl(options: unknown) {
+  lastDrawControlOptions = options as { edit?: { featureGroup?: unknown } };
 }
 
 vi.mock("leaflet-draw", () => ({}));
@@ -59,7 +67,9 @@ vi.mock("leaflet", () => {
   }
 
   class ControlDraw {
-    constructor(public options: unknown) {}
+    constructor(public options: unknown) {
+      recordDrawControl(options);
+    }
   }
 
   function circle(latlng: [number, number], options: { radius: number }) {
@@ -100,6 +110,8 @@ vi.mock("react-leaflet", () => ({
 beforeEach(() => {
   mapEventHandlers = {};
   lastFeatureGroup = null;
+  featureGroupsCreated = 0;
+  lastDrawControlOptions = null;
   fakeMap = {
     on: (event, handler) => {
       (mapEventHandlers[event] ??= []).push(handler);
@@ -124,6 +136,20 @@ function renderEditor(mode: MonitoringGeometryEditorMode, value: GeometryEditorV
   const onChange = vi.fn();
   render(<MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} />);
   return { onChange };
+}
+
+// StrictMode triggers React's development-only double-invoke of effects
+// (mount -> cleanup -> remount) -- the real mechanism that reproduced
+// the Phase 6.1E-R3V persisted-boundary-editor reload defect under
+// `npm run dev` (main.tsx wraps the app in StrictMode).
+function renderEditorStrict(mode: MonitoringGeometryEditorMode, value: GeometryEditorValue) {
+  const onChange = vi.fn();
+  const utils = render(
+    <StrictMode>
+      <MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} />
+    </StrictMode>,
+  );
+  return { onChange, ...utils };
 }
 
 const _SQUARE_POLYGON: GeoJsonObject = {
@@ -282,5 +308,101 @@ describe("MonitoringGeometryEditor -- controlled value sync", () => {
     renderEditor("zone_line", EMPTY_GEOMETRY_EDITOR_VALUE);
 
     expect(lastFeatureGroup?.getLayers()).toHaveLength(0);
+  });
+
+  it("hydrates exactly once when an empty value is later replaced by a persisted Polygon", () => {
+    const onChangeFn = vi.fn();
+    const { rerender } = render(
+      <MonitoringGeometryEditor mode="area_boundary" value={EMPTY_GEOMETRY_EDITOR_VALUE} onChange={onChangeFn} />,
+    );
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(0);
+
+    const loaded: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+    rerender(<MonitoringGeometryEditor mode="area_boundary" value={loaded} onChange={onChangeFn} />);
+
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+    expect(onChangeFn).not.toHaveBeenCalled();
+  });
+
+  it("replaces the displayed layer, without duplicating it, when the external value changes to a different persisted Polygon", () => {
+    const first: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+    const onChangeFn = vi.fn();
+    const { rerender } = render(
+      <MonitoringGeometryEditor mode="area_boundary" value={first} onChange={onChangeFn} />,
+    );
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+
+    const second: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SECOND_SQUARE_POLYGON };
+    rerender(<MonitoringGeometryEditor mode="area_boundary" value={second} onChange={onChangeFn} />);
+
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+    expect(onChangeFn).not.toHaveBeenCalled();
+  });
+
+  it("does not duplicate the layer when re-rendered with an unchanged persisted value", () => {
+    const value: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+    const onChangeFn = vi.fn();
+    const { rerender } = render(
+      <MonitoringGeometryEditor mode="area_boundary" value={value} onChange={onChangeFn} />,
+    );
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+
+    rerender(<MonitoringGeometryEditor mode="area_boundary" value={value} onChange={onChangeFn} />);
+
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+  });
+});
+
+describe("MonitoringGeometryEditor -- React StrictMode reload hydration (Phase 6.1E-R3F)", () => {
+  it("hydrates a persisted Polygon into the surviving FeatureGroup after StrictMode's double-invoked effects, and fits the map to it", () => {
+    const value: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+    const fitBoundsSpy = vi.spyOn(fakeMap, "fitBounds");
+
+    const { onChange } = renderEditorStrict("area_boundary", value);
+
+    // StrictMode creates and discards one FeatureGroup before the
+    // surviving one -- this is the exact mechanism that reproduced the
+    // R3V defect. Regardless of how many were created, the *last*
+    // (surviving, on-screen) one must be the hydrated one.
+    expect(featureGroupsCreated).toBeGreaterThanOrEqual(2);
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+    expect(fitBoundsSpy).toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("hydrates a persisted MultiPolygon into editable Polygon layers after StrictMode's double-invoked effects", () => {
+    const value: GeometryEditorValue = {
+      ...EMPTY_GEOMETRY_EDITOR_VALUE,
+      geojson: {
+        type: "MultiPolygon",
+        coordinates: [
+          (_SQUARE_POLYGON as unknown as { coordinates: unknown }).coordinates,
+          (_SECOND_SQUARE_POLYGON as unknown as { coordinates: unknown }).coordinates,
+        ],
+      } as unknown as GeoJsonObject,
+    };
+
+    renderEditorStrict("area_boundary", value);
+
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(2);
+  });
+
+  it("registers event handlers exactly once after StrictMode's double-invoked effects (no leaked duplicate handlers)", () => {
+    const value: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+
+    renderEditorStrict("area_boundary", value);
+
+    expect(mapEventHandlers["draw:created"] ?? []).toHaveLength(1);
+    expect(mapEventHandlers["draw:edited"] ?? []).toHaveLength(1);
+    expect(mapEventHandlers["draw:deleted"] ?? []).toHaveLength(1);
+  });
+
+  it("keeps the hydrated Polygon editable -- the surviving FeatureGroup is the one Leaflet.draw's edit control targets", () => {
+    const value: GeometryEditorValue = { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON };
+
+    renderEditorStrict("area_boundary", value);
+
+    expect(lastDrawControlOptions?.edit?.featureGroup).toBe(lastFeatureGroup);
+    expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
   });
 });
