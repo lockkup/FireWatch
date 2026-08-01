@@ -73,6 +73,15 @@
   font-weight: 700;
 }
 
+.activeInteractionNotice {
+  background: var(--info-soft);
+  color: var(--info);
+  border-radius: var(--radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .inlineError {
   display: flex;
   align-items: center;

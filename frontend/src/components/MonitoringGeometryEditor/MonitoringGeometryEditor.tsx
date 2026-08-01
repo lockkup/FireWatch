@@ -4,7 +4,12 @@ import "leaflet-draw";
 import { useEffect, useRef } from "react";
 import { MapContainer, TileLayer, useMap } from "react-leaflet";
 
-import { EMPTY_GEOMETRY_EDITOR_VALUE, type GeometryEditorValue, type MonitoringGeometryEditorMode } from "./geometryEditorValue";
+import {
+  EMPTY_GEOMETRY_EDITOR_VALUE,
+  type GeometryEditorInteractionState,
+  type GeometryEditorValue,
+  type MonitoringGeometryEditorMode,
+} from "./geometryEditorValue";
 import styles from "./MonitoringGeometryEditor.module.css";
 
 // Same OpenStreetMap tile source already used by OperationsMapView and
@@ -14,7 +19,27 @@ const TILE_ATTRIBUTION = "© OpenStreetMap contributors";
 const DEFAULT_CENTER: [number, number] = [19.56, 101.07];
 const DEFAULT_ZOOM = 11;
 
-export type { GeometryEditorValue, MonitoringGeometryEditorMode };
+export type { GeometryEditorInteractionState, GeometryEditorValue, MonitoringGeometryEditorMode };
+
+// Leaflet.draw's built-in edit-toolbar action buttons ("Save"/"Cancel")
+// and the in-progress drawing "Cancel" action are English-only and read
+// as an ambiguous second "Save" next to this app's own Thai page-level
+// save button (Phase 6.1E-R3F2 -- see MonitoringAreaBoundaryEditPage's
+// "บันทึกลงระบบ"). L.drawLocal is leaflet-draw's own supported
+// localization contract (see @types/leaflet-draw
+// Localization.DrawLocal); mutating its known properties once here, at
+// module load and before any L.Control.Draw is ever constructed,
+// relabels every editor instance deterministically without patching
+// node_modules, adding a dependency, or touching rendered DOM text
+// after the fact. Module evaluation happens exactly once per process,
+// so repeated editor mounts/unmounts can never duplicate or corrupt
+// this -- there is nothing mount-lifecycle-scoped about it.
+L.drawLocal.edit.toolbar.actions.save.title = "ยืนยันการแก้ไข";
+L.drawLocal.edit.toolbar.actions.save.text = "ยืนยันการแก้ไข";
+L.drawLocal.edit.toolbar.actions.cancel.title = "ยกเลิกการแก้ไข";
+L.drawLocal.edit.toolbar.actions.cancel.text = "ยกเลิกการแก้ไข";
+L.drawLocal.draw.toolbar.actions.title = "ยกเลิกการวาด";
+L.drawLocal.draw.toolbar.actions.text = "ยกเลิกการวาด";
 
 function isEqualValue(a: GeometryEditorValue, b: GeometryEditorValue): boolean {
   return (
@@ -69,16 +94,20 @@ function DrawLayer({
   mode,
   value,
   onChange,
+  onInteractionChange,
 }: {
   mode: MonitoringGeometryEditorMode;
   value: GeometryEditorValue;
   onChange: (next: GeometryEditorValue) => void;
+  onInteractionChange: (state: GeometryEditorInteractionState) => void;
 }) {
   const map = useMap();
   const featureGroupRef = useRef<L.FeatureGroup | null>(null);
   const lastEmittedRef = useRef<GeometryEditorValue>(EMPTY_GEOMETRY_EDITOR_VALUE);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onInteractionChangeRef = useRef(onInteractionChange);
+  onInteractionChangeRef.current = onInteractionChange;
 
   // Mount once: creates the one FeatureGroup this editor ever manages,
   // and the one Leaflet.draw toolbar scoped to exactly the shape this
@@ -151,17 +180,51 @@ function DrawLayer({
       emit(currentDraftValue());
     }
 
+    // Interaction-state reporting is deliberately separate from the
+    // geometry events above: drawstart/drawstop/editstart/editstop never
+    // read or touch featureGroup/draft geometry, and never call
+    // onChangeRef -- they only tell the caller whether the shape
+    // currently on screen is confirmed (idle) or an unconfirmed,
+    // in-progress Leaflet gesture (drawing/editing) that onChange has
+    // not (yet) been told about (Phase 6.1E-R3F2).
+    function handleDrawStart() {
+      onInteractionChangeRef.current("drawing");
+    }
+    function handleDrawStop() {
+      onInteractionChangeRef.current("idle");
+    }
+    function handleEditStart() {
+      onInteractionChangeRef.current("editing");
+    }
+    function handleEditStop() {
+      onInteractionChangeRef.current("idle");
+    }
+
     map.on(L.Draw.Event.CREATED, handleCreated);
     map.on(L.Draw.Event.EDITED, handleEditedOrDeleted);
     map.on(L.Draw.Event.DELETED, handleEditedOrDeleted);
+    map.on(L.Draw.Event.DRAWSTART, handleDrawStart);
+    map.on(L.Draw.Event.DRAWSTOP, handleDrawStop);
+    map.on(L.Draw.Event.EDITSTART, handleEditStart);
+    map.on(L.Draw.Event.EDITSTOP, handleEditStop);
 
     return () => {
       map.off(L.Draw.Event.CREATED, handleCreated);
       map.off(L.Draw.Event.EDITED, handleEditedOrDeleted);
       map.off(L.Draw.Event.DELETED, handleEditedOrDeleted);
+      map.off(L.Draw.Event.DRAWSTART, handleDrawStart);
+      map.off(L.Draw.Event.DRAWSTOP, handleDrawStop);
+      map.off(L.Draw.Event.EDITSTART, handleEditStart);
+      map.off(L.Draw.Event.EDITSTOP, handleEditStop);
       map.removeControl(drawControl);
       map.removeLayer(featureGroup);
       featureGroupRef.current = null;
+      // A torn-down FeatureGroup can no longer be mid-draw/mid-edit --
+      // explicitly reporting idle here means a caller's tracked
+      // interaction state can never be left stuck on "drawing"/"editing"
+      // across a remount (StrictMode) or an unmount that outlives this
+      // effect instance for any reason.
+      onInteractionChangeRef.current("idle");
     };
   }, [map, mode]);
 
@@ -208,8 +271,15 @@ export interface MonitoringGeometryEditorProps {
   mode: MonitoringGeometryEditorMode;
   value: GeometryEditorValue;
   onChange: (next: GeometryEditorValue) => void;
+  /** Reports whether an unconfirmed Leaflet Draw gesture is currently in
+   * progress (Phase 6.1E-R3F2). Optional and defaults to a no-op so
+   * this remains backward compatible with any caller that only cares
+   * about committed geometry via onChange. */
+  onInteractionChange?: (state: GeometryEditorInteractionState) => void;
   heightPx?: number;
 }
+
+const NOOP_INTERACTION_CHANGE = () => undefined;
 
 /** Shared interactive Leaflet.draw-based geometry editor for the
  * Monitoring Area boundary editor and MonitoringZoneFormPage (Phase
@@ -218,12 +288,18 @@ export interface MonitoringGeometryEditorProps {
  * ever reports a new draft -- it never holds geometry state the
  * caller cannot see or reproduce. The Operations Map never uses this
  * component; it stays read-only (see OperationsMapView). */
-export function MonitoringGeometryEditor({ mode, value, onChange, heightPx = 360 }: MonitoringGeometryEditorProps) {
+export function MonitoringGeometryEditor({
+  mode,
+  value,
+  onChange,
+  onInteractionChange = NOOP_INTERACTION_CHANGE,
+  heightPx = 360,
+}: MonitoringGeometryEditorProps) {
   return (
     <div className={styles.mapWrap} style={{ height: heightPx }} data-testid="geometry-editor-map">
       <MapContainer center={DEFAULT_CENTER} zoom={DEFAULT_ZOOM} className={styles.map}>
         <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} />
-        <DrawLayer mode={mode} value={value} onChange={onChange} />
+        <DrawLayer mode={mode} value={value} onChange={onChange} onInteractionChange={onInteractionChange} />
       </MapContainer>
     </div>
   );

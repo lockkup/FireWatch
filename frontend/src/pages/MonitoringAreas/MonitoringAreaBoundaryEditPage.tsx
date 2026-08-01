@@ -8,7 +8,12 @@ import {
   type MonitoringArea,
 } from "../../api/monitoringAreas";
 import { useAuth } from "../../auth/AuthContext";
-import { EMPTY_GEOMETRY_EDITOR_VALUE, type GeometryEditorValue } from "../../components/MonitoringGeometryEditor/geometryEditorValue";
+import {
+  EMPTY_GEOMETRY_EDITOR_VALUE,
+  GEOMETRY_EDITOR_ACTIVE_INTERACTION_MESSAGE,
+  type GeometryEditorInteractionState,
+  type GeometryEditorValue,
+} from "../../components/MonitoringGeometryEditor/geometryEditorValue";
 import { MonitoringGeometryEditor } from "../../components/MonitoringGeometryEditor/MonitoringGeometryEditor";
 import { canAccessMonitoring } from "./monitoringPresentation";
 import styles from "./MonitoringAreaBoundaryEditPage.module.css";
@@ -58,6 +63,7 @@ export function MonitoringAreaBoundaryEditPage() {
 
   const [draft, setDraft] = useState<GeometryEditorValue>(EMPTY_GEOMETRY_EDITOR_VALUE);
   const [lastSavedDraft, setLastSavedDraft] = useState<GeometryEditorValue>(EMPTY_GEOMETRY_EDITOR_VALUE);
+  const [interactionState, setInteractionState] = useState<GeometryEditorInteractionState>("idle");
 
   const [isSubmitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{ status: number; message: string } | null>(null);
@@ -106,6 +112,36 @@ export function MonitoringAreaBoundaryEditPage() {
 
   const hasDraft = draft.geojson !== null;
   const hasUnsavedChange = JSON.stringify(draft) !== JSON.stringify(lastSavedDraft);
+  const isInteracting = interactionState !== "idle";
+
+  // Phase 6.1E-R3F2: warn before a full page unload (refresh, close,
+  // address-bar navigation) whenever leaving would silently discard an
+  // unconfirmed Leaflet gesture or a confirmed-but-unsaved draft. Never
+  // warns for a clean, saved state.
+  useEffect(() => {
+    function handleBeforeUnload(event: BeforeUnloadEvent) {
+      if (isInteracting || hasUnsavedChange) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isInteracting, hasUnsavedChange]);
+
+  // Same protection for in-app navigation (the back link below), using
+  // this codebase's existing window.confirm convention for "are you
+  // sure" gates (see MonitoringGeometryEditor's replace-geometry and
+  // geometry-type-change confirmations).
+  function confirmLeaveIfUnsafe(): boolean {
+    if (isInteracting) {
+      return window.confirm("กำลังแก้ไขรูปทรงอยู่และยังไม่ได้ยืนยัน ต้องการออกจากหน้านี้หรือไม่?");
+    }
+    if (hasUnsavedChange) {
+      return window.confirm("มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึกลงระบบ ต้องการออกจากหน้านี้หรือไม่?");
+    }
+    return true;
+  }
 
   function handleResetDraft() {
     setDraft(lastSavedDraft);
@@ -205,15 +241,21 @@ export function MonitoringAreaBoundaryEditPage() {
         </div>
       )}
 
-      {saveSucceeded && !hasUnsavedChange && (
+      {saveSucceeded && !hasUnsavedChange && !isInteracting && (
         <div className={styles.successNotice} role="status">
           บันทึกขอบเขตพื้นที่เรียบร้อยแล้ว
         </div>
       )}
 
+      {isInteracting && (
+        <div className={styles.activeInteractionNotice} role="status" aria-live="polite">
+          {GEOMETRY_EDITOR_ACTIVE_INTERACTION_MESSAGE}
+        </div>
+      )}
+
       {hasUnsavedChange && (
-        <div className={styles.unsavedNotice} role="status">
-          มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก
+        <div className={styles.unsavedNotice} role="status" aria-live="polite">
+          มีการแก้ไขที่ยังไม่ได้บันทึกลงระบบ
         </div>
       )}
 
@@ -223,26 +265,40 @@ export function MonitoringAreaBoundaryEditPage() {
         </div>
       )}
 
-      <MonitoringGeometryEditor mode="area_boundary" value={draft} onChange={setDraft} heightPx={480} />
+      <MonitoringGeometryEditor
+        mode="area_boundary"
+        value={draft}
+        onChange={setDraft}
+        onInteractionChange={setInteractionState}
+        heightPx={480}
+      />
 
       <div className={styles.formActions}>
         <button
           type="button"
           className={styles.primaryButton}
-          disabled={!hasDraft || isSubmitting}
+          disabled={!hasDraft || !hasUnsavedChange || isSubmitting || isInteracting}
           onClick={() => void handleSave()}
         >
-          {isSubmitting ? "กำลังบันทึก…" : "บันทึกขอบเขต"}
+          {isSubmitting ? "กำลังบันทึก…" : "บันทึกลงระบบ"}
         </button>
         <button
           type="button"
           className={styles.secondaryButton}
-          disabled={isSubmitting || !hasUnsavedChange}
+          disabled={isSubmitting || !hasUnsavedChange || isInteracting}
           onClick={handleResetDraft}
         >
           คืนค่าล่าสุดที่บันทึกไว้
         </button>
-        <Link to={`/monitoring-areas/${area.monitoring_area_id}`} className={styles.secondaryButtonLink}>
+        <Link
+          to={`/monitoring-areas/${area.monitoring_area_id}`}
+          className={styles.secondaryButtonLink}
+          onClick={(event) => {
+            if (!confirmLeaveIfUnsafe()) {
+              event.preventDefault();
+            }
+          }}
+        >
           ยกเลิก / กลับ
         </Link>
       </div>

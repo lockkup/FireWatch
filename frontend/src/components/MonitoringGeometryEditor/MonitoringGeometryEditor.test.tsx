@@ -1,4 +1,5 @@
 import type { GeoJsonObject } from "geojson";
+import L from "leaflet";
 import { StrictMode } from "react";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,7 +59,38 @@ function recordDrawControl(options: unknown) {
 vi.mock("leaflet-draw", () => ({}));
 
 vi.mock("leaflet", () => {
-  const Draw = { Event: { CREATED: "draw:created", EDITED: "draw:edited", DELETED: "draw:deleted" } };
+  const Draw = {
+    Event: {
+      CREATED: "draw:created",
+      EDITED: "draw:edited",
+      DELETED: "draw:deleted",
+      DRAWSTART: "draw:drawstart",
+      DRAWSTOP: "draw:drawstop",
+      EDITSTART: "draw:editstart",
+      EDITSTOP: "draw:editstop",
+    },
+  };
+
+  // Mirrors leaflet-draw's real L.drawLocal shape (see
+  // @types/leaflet-draw Localization.DrawLocal) closely enough for
+  // MonitoringGeometryEditor's module-level relabeling to run against
+  // it without throwing -- read back via `import L from "leaflet"`
+  // (this same mocked singleton) in the Thai-label tests below.
+  const drawLocal = {
+    edit: {
+      toolbar: {
+        actions: {
+          save: { title: "Save changes", text: "Save" },
+          cancel: { title: "Cancel editing", text: "Cancel" },
+        },
+      },
+    },
+    draw: {
+      toolbar: {
+        actions: { title: "Cancel drawing", text: "Cancel" },
+      },
+    },
+  };
 
   class FeatureGroup {
     constructor() {
@@ -97,7 +129,7 @@ vi.mock("leaflet", () => {
     return { eachLayer: (cb: (layer: unknown) => void) => layers.forEach(cb) };
   }
 
-  const L = { FeatureGroup, Control: { Draw: ControlDraw }, circle, geoJSON, Draw };
+  const L = { FeatureGroup, Control: { Draw: ControlDraw }, circle, geoJSON, Draw, drawLocal };
   return { default: L };
 });
 
@@ -134,8 +166,11 @@ function fireMapEvent(event: string, payload: unknown) {
 
 function renderEditor(mode: MonitoringGeometryEditorMode, value: GeometryEditorValue = EMPTY_GEOMETRY_EDITOR_VALUE) {
   const onChange = vi.fn();
-  render(<MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} />);
-  return { onChange };
+  const onInteractionChange = vi.fn();
+  const utils = render(
+    <MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} onInteractionChange={onInteractionChange} />,
+  );
+  return { onChange, onInteractionChange, ...utils };
 }
 
 // StrictMode triggers React's development-only double-invoke of effects
@@ -144,12 +179,13 @@ function renderEditor(mode: MonitoringGeometryEditorMode, value: GeometryEditorV
 // `npm run dev` (main.tsx wraps the app in StrictMode).
 function renderEditorStrict(mode: MonitoringGeometryEditorMode, value: GeometryEditorValue) {
   const onChange = vi.fn();
+  const onInteractionChange = vi.fn();
   const utils = render(
     <StrictMode>
-      <MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} />
+      <MonitoringGeometryEditor mode={mode} value={value} onChange={onChange} onInteractionChange={onInteractionChange} />
     </StrictMode>,
   );
-  return { onChange, ...utils };
+  return { onChange, onInteractionChange, ...utils };
 }
 
 const _SQUARE_POLYGON: GeoJsonObject = {
@@ -404,5 +440,132 @@ describe("MonitoringGeometryEditor -- React StrictMode reload hydration (Phase 6
 
     expect(lastDrawControlOptions?.edit?.featureGroup).toBe(lastFeatureGroup);
     expect(lastFeatureGroup?.getLayers()).toHaveLength(1);
+  });
+});
+
+describe("MonitoringGeometryEditor -- Thai Leaflet Draw action labels (Phase 6.1E-R3F2)", () => {
+  // MonitoringGeometryEditor.tsx applies these to L.drawLocal once at
+  // module load (see its own top-of-file comment) -- by the time any
+  // test in this file runs, that module has already been imported, so
+  // no render() is even required to observe the relabeling.
+  it("relabels the edit-confirm action", () => {
+    expect(L.drawLocal.edit.toolbar.actions.save.title).toBe("ยืนยันการแก้ไข");
+    expect(L.drawLocal.edit.toolbar.actions.save.text).toBe("ยืนยันการแก้ไข");
+  });
+
+  it("relabels the edit-cancel action", () => {
+    expect(L.drawLocal.edit.toolbar.actions.cancel.title).toBe("ยกเลิกการแก้ไข");
+    expect(L.drawLocal.edit.toolbar.actions.cancel.text).toBe("ยกเลิกการแก้ไข");
+  });
+
+  it("relabels the draw-cancel action", () => {
+    expect(L.drawLocal.draw.toolbar.actions.title).toBe("ยกเลิกการวาด");
+    expect(L.drawLocal.draw.toolbar.actions.text).toBe("ยกเลิกการวาด");
+  });
+});
+
+describe("MonitoringGeometryEditor -- interaction-state reporting (Phase 6.1E-R3F2)", () => {
+  it("reports drawing on draw start", () => {
+    const { onInteractionChange } = renderEditor("zone_polygon");
+    onInteractionChange.mockClear();
+
+    fireMapEvent("draw:drawstart", {});
+
+    expect(onInteractionChange).toHaveBeenCalledWith("drawing");
+  });
+
+  it("returns to idle on draw stop", () => {
+    const { onInteractionChange } = renderEditor("zone_polygon");
+    fireMapEvent("draw:drawstart", {});
+    onInteractionChange.mockClear();
+
+    fireMapEvent("draw:drawstop", {});
+
+    expect(onInteractionChange).toHaveBeenCalledWith("idle");
+  });
+
+  it("reports editing on edit start", () => {
+    const { onInteractionChange } = renderEditor("area_boundary", {
+      ...EMPTY_GEOMETRY_EDITOR_VALUE,
+      geojson: _SQUARE_POLYGON,
+    });
+    onInteractionChange.mockClear();
+
+    fireMapEvent("draw:editstart", {});
+
+    expect(onInteractionChange).toHaveBeenCalledWith("editing");
+  });
+
+  it("returns to idle after edit confirmation (draw:editstop following a draw:edited)", () => {
+    const { onInteractionChange } = renderEditor("area_boundary", {
+      ...EMPTY_GEOMETRY_EDITOR_VALUE,
+      geojson: _SQUARE_POLYGON,
+    });
+    fireMapEvent("draw:editstart", {});
+    onInteractionChange.mockClear();
+
+    fireMapEvent("draw:edited", {});
+    fireMapEvent("draw:editstop", {});
+
+    expect(onInteractionChange).toHaveBeenLastCalledWith("idle");
+  });
+
+  it("returns to idle after edit cancellation (draw:editstop with no draw:edited)", () => {
+    const { onInteractionChange, onChange } = renderEditor("area_boundary", {
+      ...EMPTY_GEOMETRY_EDITOR_VALUE,
+      geojson: _SQUARE_POLYGON,
+    });
+    fireMapEvent("draw:editstart", {});
+    onInteractionChange.mockClear();
+    onChange.mockClear();
+
+    fireMapEvent("draw:editstop", {});
+
+    expect(onInteractionChange).toHaveBeenCalledWith("idle");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not emit geometry from interaction-state events", () => {
+    const { onChange } = renderEditor("zone_polygon");
+
+    fireMapEvent("draw:drawstart", {});
+    fireMapEvent("draw:editstart", {});
+    fireMapEvent("draw:editstop", {});
+    fireMapEvent("draw:drawstop", {});
+
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("reports idle exactly once (no duplicate callbacks) after StrictMode's double-invoked effects", () => {
+    const { onInteractionChange } = renderEditorStrict("zone_polygon", EMPTY_GEOMETRY_EDITOR_VALUE);
+
+    // Both the discarded first mount's cleanup and the surviving
+    // mount's own setup can only ever report "idle" -- never more than
+    // the number of teardown/setup passes StrictMode performs, and
+    // never "drawing"/"editing" since nothing was ever interacted with.
+    for (const call of onInteractionChange.mock.calls) {
+      expect(call).toEqual(["idle"]);
+    }
+  });
+
+  it("registers drawstart/drawstop/editstart/editstop exactly once after StrictMode's double-invoked effects (no leaked duplicate handlers)", () => {
+    renderEditorStrict("area_boundary", { ...EMPTY_GEOMETRY_EDITOR_VALUE, geojson: _SQUARE_POLYGON });
+
+    expect(mapEventHandlers["draw:drawstart"] ?? []).toHaveLength(1);
+    expect(mapEventHandlers["draw:drawstop"] ?? []).toHaveLength(1);
+    expect(mapEventHandlers["draw:editstart"] ?? []).toHaveLength(1);
+    expect(mapEventHandlers["draw:editstop"] ?? []).toHaveLength(1);
+  });
+
+  it("leaves no handlers registered and reports idle after unmount", () => {
+    const { onInteractionChange, unmount } = renderEditor("zone_polygon");
+    fireMapEvent("draw:drawstart", {});
+    onInteractionChange.mockClear();
+
+    unmount();
+
+    expect(onInteractionChange).toHaveBeenCalledWith("idle");
+    expect(mapEventHandlers["draw:drawstart"] ?? []).toHaveLength(0);
+    expect(mapEventHandlers["draw:created"] ?? []).toHaveLength(0);
   });
 });

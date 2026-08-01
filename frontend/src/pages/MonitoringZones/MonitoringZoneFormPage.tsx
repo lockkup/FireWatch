@@ -13,7 +13,12 @@ import {
   type MonitoringZoneUpdatePayload,
 } from "../../api/monitoringZones";
 import { useAuth } from "../../auth/AuthContext";
-import { EMPTY_GEOMETRY_EDITOR_VALUE, type GeometryEditorValue } from "../../components/MonitoringGeometryEditor/geometryEditorValue";
+import {
+  EMPTY_GEOMETRY_EDITOR_VALUE,
+  GEOMETRY_EDITOR_ACTIVE_INTERACTION_MESSAGE,
+  type GeometryEditorInteractionState,
+  type GeometryEditorValue,
+} from "../../components/MonitoringGeometryEditor/geometryEditorValue";
 import { MonitoringGeometryEditor } from "../../components/MonitoringGeometryEditor/MonitoringGeometryEditor";
 import { MonitoringGeometryPreview, type PreviewGeometry } from "../../components/MonitoringGeometryPreview/MonitoringGeometryPreview";
 import { canAccessMonitoring, GEOMETRY_TYPE_OPTIONS } from "../MonitoringAreas/monitoringPresentation";
@@ -136,6 +141,8 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setSubmitting] = useState(false);
+  const [interactionState, setInteractionState] = useState<GeometryEditorInteractionState>("idle");
+  const isInteracting = interactionState !== "idle";
 
   const effectiveMonitoringAreaId = mode === "create" ? numericAreaId : loadedZone?.monitoring_area_id ?? null;
 
@@ -391,6 +398,14 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    // An unconfirmed Leaflet Draw gesture may not yet be reflected in
+    // `form` (see MonitoringGeometryEditor's onChange contract) --
+    // submitting now could persist stale geometry. The submit button is
+    // disabled for this too, but this also blocks a same-effect Enter-key
+    // form submission (Phase 6.1E-R3F2).
+    if (isInteracting) {
+      return;
+    }
     setSubmitError(null);
 
     const problem = validate();
@@ -599,7 +614,13 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
               mode={form.geometryType === "polygon" ? "zone_polygon" : form.geometryType === "circle" ? "zone_circle" : "zone_line"}
               value={editorValue}
               onChange={handleEditorChange}
+              onInteractionChange={setInteractionState}
             />
+            {isInteracting && (
+              <div className={styles.activeInteractionNotice} role="status" aria-live="polite">
+                {GEOMETRY_EDITOR_ACTIVE_INTERACTION_MESSAGE}
+              </div>
+            )}
           </div>
 
           {(form.geometryType === "polygon" || form.geometryType === "line") && (
@@ -716,7 +737,7 @@ export function MonitoringZoneFormPage({ mode }: ZoneFormPageProps) {
           </div>
 
           <div className={styles.formActions}>
-            <button type="submit" className={styles.primaryButton} disabled={isSubmitting}>
+            <button type="submit" className={styles.primaryButton} disabled={isSubmitting || isInteracting}>
               {isSubmitting ? "กำลังบันทึก…" : "บันทึก"}
             </button>
           </div>

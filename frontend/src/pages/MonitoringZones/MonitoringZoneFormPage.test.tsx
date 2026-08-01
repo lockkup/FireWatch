@@ -26,7 +26,21 @@ vi.mock("../../components/MonitoringGeometryPreview/MonitoringGeometryPreview", 
 // instead, which read/write the exact same form state the editor
 // would.
 vi.mock("../../components/MonitoringGeometryEditor/MonitoringGeometryEditor", () => ({
-  MonitoringGeometryEditor: () => <div data-testid="geometry-editor-stub" />,
+  MonitoringGeometryEditor: ({
+    onInteractionChange,
+  }: {
+    onInteractionChange?: (state: "idle" | "drawing" | "editing") => void;
+  }) => (
+    <div>
+      <div data-testid="geometry-editor-stub" />
+      <button type="button" data-testid="stub-start-editing" onClick={() => onInteractionChange?.("editing")}>
+        stub start editing
+      </button>
+      <button type="button" data-testid="stub-stop-editing" onClick={() => onInteractionChange?.("idle")}>
+        stub stop editing
+      </button>
+    </div>
+  ),
 }));
 
 // See MonitoringAreas/MonitoringAreaListPage.test.tsx for why this is raised here.
@@ -341,4 +355,92 @@ describe("MonitoringZoneFormPage -- role gating", () => {
       expect(mockedCreateZone).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("MonitoringZoneFormPage -- interaction-state submission gating (Phase 6.1E-R3F2)", () => {
+  it("disables submission while drawing/editing is active", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByTestId("stub-start-editing")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("stub-start-editing"));
+
+    expect(screen.getByRole("button", { name: "บันทึก" })).toBeDisabled();
+  });
+
+  it("shows the active-interaction guidance while interacting", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByTestId("stub-start-editing")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("stub-start-editing"));
+
+    expect(screen.getByText("กำลังแก้ไขรูปทรง กรุณากด ‘ยืนยันการแก้ไข’ บนแผนที่ก่อน")).toBeInTheDocument();
+  });
+
+  it("does not submit even if the (disabled) button is clicked while interacting", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByTestId("stub-start-editing")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("stub-start-editing"));
+
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    expect(mockedCreateZone).not.toHaveBeenCalled();
+  });
+
+  it("resumes normal submission once interaction is confirmed", async () => {
+    mockedCreateZone.mockResolvedValue(zone({ zone_id: 30 }));
+    renderCreate();
+    await waitFor(() => expect(screen.getByTestId("stub-start-editing")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("stub-start-editing"));
+    expect(screen.getByRole("button", { name: "บันทึก" })).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("stub-stop-editing"));
+    expect(screen.getByRole("button", { name: "บันทึก" })).not.toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("ประเภทพื้นที่"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("ชื่อเขตพื้นที่"), { target: { value: "เขตใหม่" } });
+    fireEvent.change(screen.getByLabelText("ข้อมูล GeoJSON"), {
+      target: { value: JSON.stringify({ type: "Polygon", coordinates: [[[100, 19], [100.2, 19], [100, 19]]] }) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "บันทึก" }));
+
+    await waitFor(() => expect(mockedCreateZone).toHaveBeenCalled());
+  });
+});
+
+describe("MonitoringZoneFormPage -- geometry-type-change confirmation regression guard (Phase 6.1E-R3F2)", () => {
+  // The confirm-before-clearing logic (handleGeometryTypeChange) lives
+  // in this page, not the editor -- Phase 6.1E-R3F2 must not touch it.
+  // The replace-geometry confirmation (drawing a new shape over an
+  // unsaved one) lives inside MonitoringGeometryEditor itself, which is
+  // stubbed out above -- that behavior stays covered by its own
+  // dedicated test in MonitoringGeometryEditor.test.tsx.
+  it("asks for confirmation before clearing unsaved geometry on type change, and preserves type+geometry when declined", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByLabelText("ข้อมูล GeoJSON")).toBeInTheDocument());
+    const geojson = { type: "Polygon", coordinates: [[[100, 19], [100.2, 19], [100, 19]]] };
+    fireEvent.change(screen.getByLabelText("ข้อมูล GeoJSON"), { target: { value: JSON.stringify(geojson) } });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+
+    fireEvent.change(screen.getByLabelText("รูปแบบเขตพื้นที่"), { target: { value: "circle" } });
+
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(screen.getByLabelText("รูปแบบเขตพื้นที่")).toHaveValue("polygon");
+    expect(screen.getByLabelText("ข้อมูล GeoJSON")).toHaveValue(JSON.stringify(geojson));
+    confirmSpy.mockRestore();
+  });
+
+  it("clears geometry and switches type when the change is confirmed", async () => {
+    renderCreate();
+    await waitFor(() => expect(screen.getByLabelText("ข้อมูล GeoJSON")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("ข้อมูล GeoJSON"), {
+      target: { value: JSON.stringify({ type: "Polygon", coordinates: [[[100, 19], [100.2, 19], [100, 19]]] }) },
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    fireEvent.change(screen.getByLabelText("รูปแบบเขตพื้นที่"), { target: { value: "circle" } });
+
+    expect(screen.getByLabelText("รูปแบบเขตพื้นที่")).toHaveValue("circle");
+    expect(screen.queryByLabelText("ข้อมูล GeoJSON")).not.toBeInTheDocument();
+    confirmSpy.mockRestore();
+  });
 });
